@@ -110,18 +110,21 @@ Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard 
 
 ## Repository structure
 
-- `device/xiaomi/gemini/` — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel (derived from LineageOS)
-- `device/xiaomi/msm8996-common/` — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts (derived from LineageOS)
-- `hardware/xiaomi/` — Xiaomi HIDL/AIDL hardware interfaces (from LineageOS)
-- `patches/` — Unified patches for 14 GrapheneOS 17 repositories (kernel 4.4 BPF/ION/cgroups/fs-verity compatibility, Mi 5 hardware/charging controls, and Android 17 binary flashlight fix)
-- `apply_patches.sh` — Copies trees and applies all patches cleanly
+This repository only contains the GrapheneOS 17 patches, setup script, documentation, and prebuilt releases. The device and hardware trees live in their proper upstream forks with full original git history preserved:
+
+- [`patches/`](patches/) — Unified patches for 14 GrapheneOS 17 repositories
+- [`apply_patches.sh`](apply_patches.sh) — Clones the device/hardware trees below and applies all patches
+- [`Kaan-M/android_device_xiaomi_gemini`](https://github.com/Kaan-M/android_device_xiaomi_gemini/tree/grapheneos-17) (`grapheneos-17`, forked from LineageOS `lineage-22.2`) — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel
+- [`Kaan-M/android_device_xiaomi_msm8996-common`](https://github.com/Kaan-M/android_device_xiaomi_msm8996-common/tree/grapheneos-17) (`grapheneos-17`, forked from Inkypen79 `lineage-24.0`) — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts
+- [`LineageOS/android_hardware_xiaomi`](https://github.com/LineageOS/android_hardware_xiaomi/tree/lineage-23.2) (`lineage-23.2`, upstream directly; `EsimSwitcher` & `Euicc` removed by `apply_patches.sh`)
 
 ## Credits & attribution
 
 Almost all of the heavy lifting behind this port comes from upstream open-source projects and long-time device maintainers:
 
 - **GrapheneOS** — Base operating system, hardening, Recovery, and App Store.
-- **LineageOS & CyanogenMod contributors** — Original `device/xiaomi/gemini`, `device/xiaomi/msm8996-common`, `hardware/xiaomi`, and MSM8996 kernel/bring-up work. All original copyright headers and licenses in those files remain intact.
+- **LineageOS & CyanogenMod contributors** — Original `android_device_xiaomi_gemini`, `android_device_xiaomi_msm8996-common`, `android_hardware_xiaomi`, and MSM8996 kernel/bring-up work.
+- **Inkypen79** — Upstream `android_device_xiaomi_msm8996-common` (`lineage-24.0`) tree that our common device fork is based on.
 - **Xiaomi Mi 5 (`gemini`) / MSM8996 community developers** — Every independent developer and maintainer who has kept this 2016 device alive across a decade of Android versions; this port would not exist without their groundwork.
 - **AOSP & CodeLinaro / CAF** — Android 17 platform and Snapdragon 820 (MSM8996) HAL foundations.
 - **KernelSU & ReSukiSU / BakaSU** — Built-in kernel-level root implementation included in the prebuilt `4.4.302-cip112-perf` kernel.

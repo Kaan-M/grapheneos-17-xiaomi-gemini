@@ -9,14 +9,36 @@ fi
 GOS_ROOT="$(cd "$1" && pwd)"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "=== Copying device and hardware trees into ${GOS_ROOT} ==="
+echo "=== Cloning device and hardware trees into ${GOS_ROOT} ==="
 mkdir -p "${GOS_ROOT}/device/xiaomi" "${GOS_ROOT}/hardware"
-rm -rf "${GOS_ROOT}/device/xiaomi/gemini" \
-       "${GOS_ROOT}/device/xiaomi/msm8996-common" \
-       "${GOS_ROOT}/hardware/xiaomi"
-cp -a "${REPO_DIR}/device/xiaomi/gemini" "${GOS_ROOT}/device/xiaomi/"
-cp -a "${REPO_DIR}/device/xiaomi/msm8996-common" "${GOS_ROOT}/device/xiaomi/"
-cp -a "${REPO_DIR}/hardware/xiaomi" "${GOS_ROOT}/hardware/"
+
+clone_or_update() {
+    local url="$1"
+    local branch="$2"
+    local dest="$3"
+    if [ -d "${dest}/.git" ]; then
+        echo "Updating ${dest} (${branch})..."
+        git -C "${dest}" fetch origin "${branch}"
+        git -C "${dest}" checkout -B "${branch}" "origin/${branch}"
+    else
+        rm -rf "${dest}"
+        echo "Cloning ${url} (${branch}) -> ${dest}..."
+        git clone --depth=1 -b "${branch}" "${url}" "${dest}"
+    fi
+}
+
+clone_or_update "https://github.com/Kaan-M/android_device_xiaomi_gemini.git" \
+    "grapheneos-17" "${GOS_ROOT}/device/xiaomi/gemini"
+
+clone_or_update "https://github.com/Kaan-M/android_device_xiaomi_msm8996-common.git" \
+    "grapheneos-17" "${GOS_ROOT}/device/xiaomi/msm8996-common"
+
+clone_or_update "https://github.com/LineageOS/android_hardware_xiaomi.git" \
+    "lineage-23.2" "${GOS_ROOT}/hardware/xiaomi"
+
+# Mi 5 has no eSIM hardware; remove unused LineageOS eSIM/Euicc packages
+rm -rf "${GOS_ROOT}/hardware/xiaomi/packages/EsimSwitcher" \
+       "${GOS_ROOT}/hardware/xiaomi/packages/Euicc"
 
 REPOS=(
     "build/make"
