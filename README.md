@@ -10,7 +10,17 @@ This repository does not claim original authorship of the base device trees or O
 - Because the Mi 5 runs a legacy 4.4 kernel and requires an unlocked bootloader, hardware-backed Verified Boot and modern kernel mitigations from officially supported Pixel devices do not apply.
 - **Do not relock the bootloader** (`fastboot flashing lock` / `fastboot oem lock` will brick the device on an unofficial build).
 - Current releases are `userdebug` builds.
+- The prebuilt `4.4.302-cip112-perf` kernel includes **ReSukiSU** (KernelSU fork) built in.
 - NFC is disabled/removed from the build because the legacy NFC stack entered a boot/ANR loop on Android 17.
+
+## Root / KernelSU (ReSukiSU)
+
+The included prebuilt kernel ships with **ReSukiSU** built in:
+
+- Driver version: `35175`
+- Full version: `v4.2.0-rc3-2cc7071d@ReSukiSU` (`aarch64`, built-in mode)
+
+To manage root permissions and modules, install the matching **ReSukiSU** (now migrated to **BakaSU**) Manager APK (`v4.2.0-rc3` or compatible, `arm64-v8a`) from [Baka-SU/BakaSU Releases](https://github.com/Baka-SU/BakaSU/releases). If you do not need root, you can simply leave the manager app uninstalled — apps do not get root access unless explicitly granted.
 
 ## What works
 
@@ -85,6 +95,7 @@ Almost all of the heavy lifting behind this port comes from upstream open-source
 - **LineageOS & CyanogenMod contributors** — Original `device/xiaomi/gemini`, `device/xiaomi/msm8996-common`, `hardware/xiaomi`, and MSM8996 kernel/bring-up work. All original copyright headers and licenses in those files remain intact.
 - **Xiaomi Mi 5 (`gemini`) / MSM8996 community developers** — Every independent developer and maintainer who has kept this 2016 device alive across a decade of Android versions; this port would not exist without their groundwork.
 - **AOSP & CodeLinaro / CAF** — Android 17 platform and Snapdragon 820 (MSM8996) HAL foundations.
+- **KernelSU & ReSukiSU / BakaSU** — Built-in kernel-level root implementation included in the prebuilt `4.4.302-cip112-perf` kernel.
 - **TheMuppets / Xiaomi** — Proprietary vendor blobs required at build time (not redistributed in this repository).
 
 ## Türkçe özet
