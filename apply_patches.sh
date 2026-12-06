@@ -50,12 +50,16 @@ for repo in "${REPOS[@]}"; do
     echo "Applying ${patch_file##*/} -> ${repo}"
     if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
         git -C "${target_dir}" apply "${patch_file}"
+    elif git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+        echo "  Already applied, skipping."
     else
-        echo "  (already applied or conflict — checking reverse)"
-        if git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
-            echo "  Already applied, skipping."
+        echo "  Direct apply failed (upstream may have moved), trying 3-way merge..."
+        if git -C "${target_dir}" apply --3way "${patch_file}"; then
+            echo "  Applied cleanly via 3-way merge."
         else
-            echo "ERROR: Failed to apply ${patch_file} to ${repo}"
+            echo "ERROR: Conflict while applying ${patch_file##*/} to ${repo}."
+            echo "       Inspect ${target_dir} with 'git status' and resolve conflicts manually,"
+            echo "       or sync GrapheneOS 17 to the tested base (CP2A.260605.016, manifest f750108)."
             exit 1
         fi
     fi

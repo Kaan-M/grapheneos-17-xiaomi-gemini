@@ -63,7 +63,7 @@ Note: Avoid `adb reboot sideload-auto-reboot` on the Mi 5 — the LK bootloader 
 
 ## Building from source
 
-1. Sync the GrapheneOS 17 (`17` branch, `CP2A.260605.016`) source tree.
+1. Sync the GrapheneOS 17 (`17` branch, tested against `CP2A.260605.016` / manifest `f750108`) source tree. If you sync a newer monthly release, `apply_patches.sh` falls back to `git apply --3way` automatically, though major upstream edits may still require manual conflict resolution.
 2. Clone this repository and apply the device trees and patches:
    ```bash
    git clone https://github.com/Kaan-M/grapheneos-17-xiaomi-gemini.git
