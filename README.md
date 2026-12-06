@@ -1,67 +1,67 @@
 # Unofficial GrapheneOS 17 for Xiaomi Mi 5 (`gemini`)
 
-Unofficial port of **GrapheneOS 17** (Android 17, `CP2A.260605.016`) for the **Xiaomi Mi 5 (`gemini` / `msm8996`, Linux `4.4.302-cip112-perf`)** with SELinux **Enforcing**, native GrapheneOS 17 Recovery, working GrapheneOS App Store, and custom native Material 3 Settings controls for Mi 5 hardware.
+Personal, unofficial port of GrapheneOS 17 (Android 17, `CP2A.260605.016`) for the Xiaomi Mi 5 (`gemini` / `msm8996`, Linux `4.4.302-cip112-perf`).
 
-> **Disclaimer:** This is an **unofficial community port** not affiliated with or supported by the GrapheneOS project. Because the Xiaomi Mi 5 runs a legacy 4.4 kernel and unlocked bootloader, hardware-backed Verified Boot and modern kernel security mitigations available on officially supported Pixel devices do not apply here. Flash at your own risk, and **never relock the bootloader** (`fastboot flashing lock` / `fastboot oem lock` will brick the device on an unofficial build).
+This repository does not claim original authorship of the base device trees or OS. It bundles adapted LineageOS device/hardware trees together with minimal patches on top of GrapheneOS 17 so the Mi 5 can boot with SELinux Enforcing and run daily features cleanly. Porting, debugging, and patching were done directly on physical Mi 5 hardware with AI assistance.
 
----
+## Important notes & limitations
 
-## What Works
+- This is an unofficial community build and is not affiliated with or supported by GrapheneOS or LineageOS.
+- Because the Mi 5 runs a legacy 4.4 kernel and requires an unlocked bootloader, hardware-backed Verified Boot and modern kernel mitigations from officially supported Pixel devices do not apply.
+- **Do not relock the bootloader** (`fastboot flashing lock` / `fastboot oem lock` will brick the device on an unofficial build).
+- Current releases are `userdebug` builds.
+- NFC is disabled/removed from the build because the legacy NFC stack entered a boot/ANR loop on Android 17.
 
-- **Boot & Security:** SELinux **Enforcing**, GrapheneOS App Store (including system app updates like Vanadium via `fs-verity` graceful fallback on kernel 4.4), native GrapheneOS 17 Recovery with ADB sideload.
-- **Core Hardware:** Wi-Fi, Bluetooth, Cellular/RIL, Audio, Camera, Flashlight (includes Android 17 AOSP binary flashlight tile fix), Fingerprint sensor, GPS, Vibration, Sensors, USB MTP/ADB.
-- **Native Mi 5 Hardware Controls (`Settings → System → Buttons & LED`):**
-  - Capacitive button backlight (enable/disable, illuminate only on key press, timeout, live brightness slider)
-  - Live **Back ↔ Recents** swap & option to disable capacitive keys (for gesture navigation)
-  - Fingerprint sensor **capacitive tap-to-home** & **screen-off fingerprint wakeup**
-  - Physical **Home button click wakes lockscreen** (toggleable, default ON)
-  - Screen-off **long-press Power for flashlight** (0 ms wake delay when disabled)
-  - Screen-off **long-press Volume to skip music tracks**
-  - Customizable **RGB Battery & Notification LED** colors and pulse behavior
-- **Native Charging Optimization (`Settings → Battery → Charging optimization`):**
-  - Hardware USB charging bypass (`/sys/class/power_supply/battery/battery_charging_enabled`)
-  - Customizable **Stop charging at** (`50%–95%`) and **Resume charging below** (`30%–90%`) Material 3 sliders
-  - SystemUI Shield/Defender battery icon & LED off while paused at limit
-  - Working Battery Defender card (**Learn more** opens Charging Optimization; **Charge to 100% once** temporarily overrides the limit until unplugged)
-- **3 GB RAM & Fluidity Tuning:** `lz4` ZRAM (100% RAM, `swappiness=85`), tuned `interactive` CPU governor & UFS read-ahead, removed unused NFC daemon loop.
+## What works
 
----
+Tested on a 3 GB Mi 5 (`gemini`):
 
-## Flashing Prebuilt Releases (OTA Sideload)
+- Boots with SELinux Enforcing and native GrapheneOS 17 Recovery (ADB sideload working).
+- Wi-Fi, Bluetooth, cellular/RIL, audio, camera, flashlight (includes a fix for Android 17's binary flashlight Quick Settings tile), fingerprint sensor, GPS, sensors, vibration, USB ADB/MTP.
+- GrapheneOS App Store, including system app updates (such as Vanadium) via a graceful `fs-verity` fallback for kernel 4.4.
+- Custom Mi 5 hardware settings (`Settings → System → Buttons & LED`):
+  - Capacitive button backlight (toggle, key-only mode, timeout, brightness slider)
+  - Live Back ↔ Recents swap and option to disable capacitive keys
+  - Fingerprint tap-to-home and screen-off fingerprint wakeup
+  - Physical Home button click to wake lockscreen (toggleable)
+  - Screen-off long-press Power for flashlight (no wake delay when disabled) and long-press Volume for track skip
+  - Battery and notification RGB LED color/pulse controls
+- Hardware charging limit (`Settings → Battery → Charging optimization`):
+  - Uses `/sys/class/power_supply/battery/battery_charging_enabled` with configurable stop (`50%–95%`) and resume (`30%–90%`) sliders
+  - Shows the battery shield icon and turns off the charging LED while paused at the limit
+  - Battery Defender card's "Learn more" opens Charging Optimization and "Charge to 100% once" temporarily overrides the limit until unplugged
+- 3 GB RAM tuning: `lz4` ZRAM (100% RAM, `swappiness=85`) and conservative CPU/UFS defaults.
 
-Prebuilt `recovery.img` and `gemini-ota.zip` are available on the **[Releases](../../releases)** page.
+## Installing prebuilt releases
 
-1. Unlock your Mi 5 bootloader (do **not** relock it afterwards).
-2. Flash the GrapheneOS 17 Recovery from fastboot:
+Prebuilt `recovery.img` and `gemini-ota.zip` files are posted under [Releases](../../releases).
+
+1. Make sure the bootloader is unlocked (never relock it afterwards).
+2. Flash GrapheneOS 17 Recovery from fastboot:
    ```bash
    fastboot flash recovery recovery.img
    fastboot reboot recovery
    ```
-3. *(First-time install / coming from another ROM)* In Recovery, select **Factory reset → Format data/factory reset**.
-4. In Recovery, select **Apply update → Apply from ADB**, then on your computer run:
+3. If coming from another ROM, run **Factory reset → Format data/factory reset** in Recovery.
+4. Select **Apply update → Apply from ADB**, then run:
    ```bash
    adb sideload gemini-ota.zip
    ```
-5. When sideload finishes, select **Reboot system now** (or run `adb reboot`).
+5. Reboot to system when finished (`adb reboot` or **Reboot system now**).
 
-> **Note:** On Xiaomi Mi 5, avoid `adb reboot sideload-auto-reboot` — the LK bootloader can boot-loop on that `/misc` BCB command. Always use plain `adb reboot recovery` and choose *Apply from ADB* in Recovery.
+Note: Avoid `adb reboot sideload-auto-reboot` on the Mi 5 — the LK bootloader can boot-loop on that `/misc` BCB flag. Use `adb reboot recovery` and enter sideload manually from Recovery.
 
----
+## Building from source
 
-## Building from Source
-
-1. Sync the **GrapheneOS 17** (`17` branch, `CP2A.260605.016`) source tree following the official GrapheneOS build documentation.
-2. Clone this repository and apply the device trees + patches:
+1. Sync the GrapheneOS 17 (`17` branch, `CP2A.260605.016`) source tree.
+2. Clone this repository and apply the device trees and patches:
    ```bash
    git clone https://github.com/Kaan-M/grapheneos-17-xiaomi-gemini.git
    cd grapheneos-17-xiaomi-gemini
    ./apply_patches.sh /path/to/grapheneos-17
    ```
-3. Provide the proprietary vendor blobs in:
-   - `vendor/xiaomi/gemini`
-   - `vendor/xiaomi/msm8996-common`
-   *(Extracted from stock/LineageOS 22.x `gemini` & `msm8996-common` vendor trees.)*
-4. Build the OTA package:
+3. Place proprietary vendor blobs in `vendor/xiaomi/gemini` and `vendor/xiaomi/msm8996-common` (from LineageOS / TheMuppets `gemini` and `msm8996-common` trees).
+4. Build:
    ```bash
    cd /path/to/grapheneos-17
    source build/envsetup.sh
@@ -69,20 +69,23 @@ Prebuilt `recovery.img` and `gemini-ota.zip` are available on the **[Releases](.
    m otapackage
    ```
 
----
+## Repository structure
 
-## Repository Layout
+- `device/xiaomi/gemini/` — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel (derived from LineageOS)
+- `device/xiaomi/msm8996-common/` — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts (derived from LineageOS)
+- `hardware/xiaomi/` — Xiaomi HIDL/AIDL hardware interfaces (from LineageOS)
+- `patches/` — Unified patches for 14 GrapheneOS 17 repositories (kernel 4.4 BPF/ION/cgroups/fs-verity compatibility, Mi 5 hardware/charging controls, and Android 17 binary flashlight fix)
+- `apply_patches.sh` — Copies trees and applies all patches cleanly
 
-- `device/xiaomi/gemini/` — Xiaomi Mi 5 device tree & prebuilt `4.4.302-cip112-perf` kernel
-- `device/xiaomi/msm8996-common/` — Common Qualcomm MSM8996 device tree, SELinux policies, init scripts, and keylayouts
-- `hardware/xiaomi/` — Xiaomi HIDL/AIDL hardware interfaces
-- `patches/` — Minimal unified patches for 14 GrapheneOS 17 repositories (legacy kernel 4.4 BPF/ION/cgroups/fs-verity compatibility, Mi 5 hardware controller, charge limit, and Android 17 binary flashlight fix)
-- `apply_patches.sh` — One-command installer for the trees and patches
+## Credits & attribution
 
----
+Almost all of the heavy lifting behind this port comes from upstream open-source projects and long-time device maintainers:
 
-## Türkçe Özet
+- **GrapheneOS** — Base operating system, hardening, Recovery, and App Store.
+- **LineageOS & CyanogenMod contributors** — Original `device/xiaomi/gemini`, `device/xiaomi/msm8996-common`, `hardware/xiaomi`, and MSM8996 kernel/bring-up work. All original copyright headers and licenses in those files remain intact.
+- **AOSP & CodeLinaro / CAF** — Android 17 platform and Snapdragon 820 (MSM8996) HAL foundations.
+- **TheMuppets / Xiaomi** — Proprietary vendor blobs required at build time (not redistributed in this repository).
 
-**Xiaomi Mi 5 (`gemini`)** için resmi olmayan **GrapheneOS 17 (Android 17)** portu. SELinux **Enforcing**, çalışan GrapheneOS App Store, **Ayarlar → Sistem → Tuşlar ve LED** (kapasitif tuş ışığı, Geri/Son Uygulamalar değişimi, parmak izi dokunmatik Home, orta tuşla uyandırma, güç tuşuyla fener, ses tuşlarıyla şarkı değiştirme, RGB LED renkleri) ve **Ayarlar → Pil → Şarj optimizasyonu** (donanımsal şarj durdurma/başlatma sınırı ve tek seferlik %100 şarj) özelliklerini içerir.
+## Türkçe özet
 
-Hazır kurulabilir `recovery.img` ve `gemini-ota.zip` dosyalarını **[Releases](../../releases)** bölümünden indirip Recovery üzerinden `adb sideload` ile kurabilirsiniz. **Bootloader'ı kesinlikle tekrar kilitlemeyin.**
+Xiaomi Mi 5 (`gemini`) için kişisel amaçlı, resmi olmayan GrapheneOS 17 (Android 17) portu. Cihaz ağaçları ve donanım arayüzleri LineageOS kaynaklarından uyarlanmış, GrapheneOS 17 üzerinde SELinux Enforcing, çalışan App Store, Tuşlar/LED ve donanımsal şarj sınırı yamaları gerçek cihaz üzerinde test edilerek eklenmiştir. Hazır `recovery.img` ve `gemini-ota.zip` dosyaları [Releases](../../releases) bölümünde yer alır. Bootloader'ı kesinlikle tekrar kilitlemeyin.
