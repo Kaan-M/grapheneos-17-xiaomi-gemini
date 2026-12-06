@@ -1,0 +1,14 @@
+diff --git a/system/gd/hci/controller_impl.cc b/system/gd/hci/controller_impl.cc
+index e20029f..07c4218 100644
+--- a/system/gd/hci/controller_impl.cc
++++ b/system/gd/hci/controller_impl.cc
+@@ -1207,7 +1207,8 @@ struct ControllerImpl::impl {
+       case OpCode::LE_BATCH_SCAN:
+         return vendor_capabilities_.total_scan_results_storage_ != 0x00;
+       case OpCode::LE_ADV_FILTER:
+-        return vendor_capabilities_.filtering_support_ == 0x01;
++        // QCA6174 firmware returns corrupted opcode 0x0157 for LE_ADV_FILTER (0xfd57)
++        return false;
+       case OpCode::LE_ENERGY_INFO:
+         return vendor_capabilities_.activity_energy_info_support_ == 0x01;
+       case OpCode::LE_EXTENDED_SCAN_PARAMS:

@@ -1,0 +1,754 @@
+diff --git a/core/java/android/ext/power/BatteryChargeLimit.java b/core/java/android/ext/power/BatteryChargeLimit.java
+index 652c2f41c..2d74fda73 100644
+--- a/core/java/android/ext/power/BatteryChargeLimit.java
++++ b/core/java/android/ext/power/BatteryChargeLimit.java
+@@ -25,6 +25,6 @@ public class BatteryChargeLimit {
+     }
+ 
+     public static boolean isGoogleDevice() {
+-        return "Google".equals(Build.MANUFACTURER);
++        return "Google".equals(Build.MANUFACTURER) || "Xiaomi".equals(Build.MANUFACTURER);
+     }
+ }
+diff --git a/core/java/com/android/internal/security/VerityUtils.java b/core/java/com/android/internal/security/VerityUtils.java
+index ac186d0a2..7def84872 100644
+--- a/core/java/com/android/internal/security/VerityUtils.java
++++ b/core/java/com/android/internal/security/VerityUtils.java
+@@ -56,7 +56,7 @@ public abstract class VerityUtils {
+     private static final int HASH_SIZE_BYTES = 32;
+ 
+     public static boolean isFsVeritySupported() {
+-        return Build.VERSION.DEVICE_INITIAL_SDK_INT >= Build.VERSION_CODES.R;
++        return false;
+     }
+ 
+     /** Enables fs-verity for the file without signature. */
+@@ -79,6 +79,9 @@ public abstract class VerityUtils {
+ 
+     /** Returns whether the file has fs-verity enabled. */
+     public static boolean hasFsverity(@NonNull String filePath) {
++        if (!isFsVeritySupported()) {
++            return false;
++        }
+         int retval = statxForFsverityNative(filePath);
+         if (retval < 0) {
+             Slog.e(TAG, "Failed to check whether fs-verity is enabled, errno " + -retval + ": "
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
+index 9ad7bc01b..5946aaa25 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
+@@ -52,6 +52,11 @@ constructor(
+                             flashlightInteractor.get().setEnabled(true)
+                             // the ui code runs on the main thread
+                             flashlightDialogDelegate.get().showDialog(input.action.expandable)
++                        } else if (
++                            !ActivityManager.isUserAMonkey() &&
++                                input.data is FlashlightModel.Available.Binary
++                        ) {
++                            flashlightInteractor.get().setEnabled(!input.data.enabled)
+                         }
+                     } else { // preserve old behavior at the cost of some redundancy
+                         if (
+diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
+index e0b36ab69..1b6b7391b 100644
+--- a/services/core/java/com/android/server/BatteryService.java
++++ b/services/core/java/com/android/server/BatteryService.java
+@@ -516,6 +516,30 @@ public final class BatteryService extends SystemService {
+                 resolver.registerContentObserver(Settings.Global.getUriFor(
+                         Settings.Global.LOW_POWER_MODE_TRIGGER_LEVEL),
+                         false, obs, UserHandle.USER_ALL);
++                final ContentObserver mi5Obs = new ContentObserver(new Handler()) {
++                    @Override
++                    public void onChange(boolean selfChange) {
++                        synchronized (mLock) {
++                            reloadXiaomiSettingsLocked();
++                            processValuesLocked(true);
++                        }
++                    }
++                };
++                for (String key : new String[] {
++                        Settings.Global.BATTERY_CHARGE_LIMIT,
++                        "mi5_charge_stop_level",
++                        "mi5_charge_start_level",
++                        "mi5_charge_limit_override",
++                        "mi5_battery_light_enabled",
++                        "mi5_battery_light_pulse",
++                        "mi5_battery_light_low_color",
++                        "mi5_battery_light_medium_color",
++                        "mi5_battery_light_full_color",
++                }) {
++                    resolver.registerContentObserver(Settings.Global.getUriFor(key),
++                            false, mi5Obs, UserHandle.USER_ALL);
++                }
++                reloadXiaomiSettingsLocked();
+                 updateBatteryWarningLevelLocked();
+             }
+         }
+@@ -794,6 +818,16 @@ public final class BatteryService extends SystemService {
+         shutdownIfNoPowerLocked();
+         shutdownIfOverTempLocked();
+ 
++        // Enforce Xiaomi Mi 5 hardware charge limit and reflect defender status in SystemUI
++        updateXiaomiChargeLimitLocked();
++        if (mXiaomiChargeLimitEnabled && mLastXiaomiChargeEnabled == 0 && mPlugType != 0) {
++            mHealthInfo.chargingPolicy = BatteryChargingPolicy.LONG_LIFE;
++            mHealthInfo.chargingState = BatteryManager.CHARGING_POLICY_ADAPTIVE_LONGLIFE;
++        } else {
++            mHealthInfo.chargingPolicy = BatteryChargingPolicy.DEFAULT;
++            mHealthInfo.chargingState = BatteryManager.CHARGING_POLICY_DEFAULT;
++        }
++
+         translatedChargingPolicy = translateHalChargingPolicy(mHealthInfo.chargingPolicy);
+ 
+         if (force || translatedChargingPolicy != mLastChargingPolicy) {
+@@ -1722,6 +1756,83 @@ public final class BatteryService extends SystemService {
+         context.sendBroadcastAsUser(intent, UserHandle.ALL, null, options);
+     }
+ 
++    private static final String XIAOMI_CHARGE_ENABLE_PATH =
++            "/sys/class/power_supply/battery/battery_charging_enabled";
++    private int mLastXiaomiChargeEnabled = -1;
++    private boolean mXiaomiChargeLimitEnabled = false;
++    private boolean mXiaomiChargeLimitOverride = false;
++    private int mXiaomiChargeStopLevel = 80;
++    private int mXiaomiChargeStartLevel = 75;
++    private boolean mXiaomiBattLightEnabled = true;
++    private boolean mXiaomiBattLightPulse = true;
++    private int mXiaomiBattLightLowColor = 0;
++    private int mXiaomiBattLightMedColor = 0;
++    private int mXiaomiBattLightFullColor = 0;
++
++    private void reloadXiaomiSettingsLocked() {
++        final long ident = Binder.clearCallingIdentity();
++        try {
++            final ContentResolver cr = mContext.getContentResolver();
++            mXiaomiChargeLimitEnabled = Settings.Global.getInt(
++                    cr, Settings.Global.BATTERY_CHARGE_LIMIT, 0) != 0;
++            mXiaomiChargeLimitOverride = Settings.Global.getInt(
++                    cr, "mi5_charge_limit_override", 0) != 0;
++            int stop = Settings.Global.getInt(cr, "mi5_charge_stop_level", 80);
++            mXiaomiChargeStopLevel = Math.max(50, Math.min(95, stop));
++            int start = Settings.Global.getInt(cr, "mi5_charge_start_level", 75);
++            mXiaomiChargeStartLevel = Math.max(30, Math.min(mXiaomiChargeStopLevel - 5, start));
++            mXiaomiBattLightEnabled = Settings.Global.getInt(cr, "mi5_battery_light_enabled", 1) != 0;
++            mXiaomiBattLightPulse = Settings.Global.getInt(cr, "mi5_battery_light_pulse", 1) != 0;
++            mXiaomiBattLightLowColor = Settings.Global.getInt(cr, "mi5_battery_light_low_color", 0);
++            mXiaomiBattLightMedColor = Settings.Global.getInt(cr, "mi5_battery_light_medium_color", 0);
++            mXiaomiBattLightFullColor = Settings.Global.getInt(cr, "mi5_battery_light_full_color", 0);
++        } catch (Exception e) {
++            Slog.w(TAG, "Failed to reload Xiaomi settings", e);
++        } finally {
++            Binder.restoreCallingIdentity(ident);
++        }
++    }
++
++    private void updateXiaomiChargeLimitLocked() {
++        final File node = new File(XIAOMI_CHARGE_ENABLE_PATH);
++        if (!node.exists()) {
++            return;
++        }
++        // Reset temporary "Charge to 100% once" override when unplugged or limit disabled
++        if (mXiaomiChargeLimitOverride && (mPlugType == 0 || !mXiaomiChargeLimitEnabled)) {
++            mXiaomiChargeLimitOverride = false;
++            final long ident = Binder.clearCallingIdentity();
++            try {
++                Settings.Global.putInt(mContext.getContentResolver(),
++                        "mi5_charge_limit_override", 0);
++            } catch (Exception e) {
++                Slog.w(TAG, "Failed to reset mi5_charge_limit_override", e);
++            } finally {
++                Binder.restoreCallingIdentity(ident);
++            }
++        }
++        final int desired;
++        if (!mXiaomiChargeLimitEnabled || mXiaomiChargeLimitOverride) {
++            desired = 1;
++        } else if (mHealthInfo.batteryLevel >= mXiaomiChargeStopLevel) {
++            desired = 0;
++        } else if (mHealthInfo.batteryLevel <= mXiaomiChargeStartLevel
++                || mLastXiaomiChargeEnabled == -1) {
++            desired = 1;
++        } else {
++            desired = mLastXiaomiChargeEnabled;
++        }
++        if (desired == mLastXiaomiChargeEnabled) {
++            return;
++        }
++        try (FileOutputStream fos = new FileOutputStream(node)) {
++            fos.write(desired == 1 ? '1' : '0');
++            mLastXiaomiChargeEnabled = desired;
++        } catch (IOException e) {
++            Slog.w(TAG, "Failed to set " + XIAOMI_CHARGE_ENABLE_PATH + "=" + desired, e);
++        }
++    }
++
+     private final class Led {
+         // must match: config_notificationsBatteryLowBehavior in config.xml
+         static final int LOW_BATTERY_BEHAVIOR_DEFAULT = 0;
+@@ -1763,39 +1874,38 @@ public final class BatteryService extends SystemService {
+             if (mBatteryLight == null) {
+                 return;
+             }
++            if (!mXiaomiBattLightEnabled
++                    || (mXiaomiChargeLimitEnabled && mLastXiaomiChargeEnabled == 0)) {
++                mBatteryLight.turnOff();
++                return;
++            }
++            final int lowColor = (mXiaomiBattLightLowColor != 0)
++                    ? mXiaomiBattLightLowColor : mBatteryLowARGB;
++            final int mediumColor = (mXiaomiBattLightMedColor != 0)
++                    ? mXiaomiBattLightMedColor : mBatteryMediumARGB;
++            final int fullColor = (mXiaomiBattLightFullColor != 0)
++                    ? mXiaomiBattLightFullColor : mBatteryFullARGB;
++
+             final int level = mHealthInfo.batteryLevel;
+             final int status = mHealthInfo.batteryStatus;
+             if (level < mLowBatteryWarningLevel) {
+-                switch (mBatteryLowBehavior) {
+-                    case LOW_BATTERY_BEHAVIOR_SOLID:
+-                        // Solid red when low battery
+-                        mBatteryLight.setColor(mBatteryLowARGB);
+-                        break;
+-                    case LOW_BATTERY_BEHAVIOR_FLASHING:
+-                        // Flash red when battery is low and not charging
+-                        mBatteryLight.setFlashing(mBatteryLowARGB, LogicalLight.LIGHT_FLASH_TIMED,
+-                                mBatteryLedOn, mBatteryLedOff);
+-                        break;
+-                    default:
+-                        if (status == BatteryManager.BATTERY_STATUS_CHARGING) {
+-                            // Solid red when battery is charging
+-                            mBatteryLight.setColor(mBatteryLowARGB);
+-                        } else {
+-                            // Flash red when battery is low and not charging
+-                            mBatteryLight.setFlashing(mBatteryLowARGB,
+-                                    LogicalLight.LIGHT_FLASH_TIMED, mBatteryLedOn, mBatteryLedOff);
+-                        }
+-                        break;
++                if (status == BatteryManager.BATTERY_STATUS_CHARGING) {
++                    mBatteryLight.setColor(lowColor);
++                } else if (mXiaomiBattLightPulse) {
++                    mBatteryLight.setFlashing(lowColor,
++                            LogicalLight.LIGHT_FLASH_TIMED, mBatteryLedOn, mBatteryLedOff);
++                } else {
++                    mBatteryLight.turnOff();
+                 }
+             } else if (status == BatteryManager.BATTERY_STATUS_CHARGING
+                     || status == BatteryManager.BATTERY_STATUS_FULL) {
+                 if (status == BatteryManager.BATTERY_STATUS_FULL
+                         || level >= mBatteryNearlyFullLevel) {
+-                    // Solid green when full or charging and nearly full
+-                    mBatteryLight.setColor(mBatteryFullARGB);
++                    // Solid full color when full or nearly full
++                    mBatteryLight.setColor(fullColor);
+                 } else {
+-                    // Solid orange when charging and halfway full
+-                    mBatteryLight.setColor(mBatteryMediumARGB);
++                    // Solid medium color when charging
++                    mBatteryLight.setColor(mediumColor);
+                 }
+             } else {
+                 // No lights if not charging and not low
+diff --git a/services/core/java/com/android/server/notification/NotificationAttentionHelper.java b/services/core/java/com/android/server/notification/NotificationAttentionHelper.java
+index f0768f2ae..f5280a5a1 100644
+--- a/services/core/java/com/android/server/notification/NotificationAttentionHelper.java
++++ b/services/core/java/com/android/server/notification/NotificationAttentionHelper.java
+@@ -1077,8 +1077,11 @@ public final class NotificationAttentionHelper {
+         } else {
+             NotificationRecord.Light light = ledNotification.getLight();
+             if (light != null && mNotificationPulseEnabled) {
++                int customColor = Settings.Global.getInt(mContext.getContentResolver(),
++                        "mi5_notification_light_color", 0);
++                int ledColor = (customColor != 0) ? customColor : light.color;
+                 // pulse repeatedly
+-                mNotificationLight.setFlashing(light.color, LogicalLight.LIGHT_FLASH_TIMED,
++                mNotificationLight.setFlashing(ledColor, LogicalLight.LIGHT_FLASH_TIMED,
+                         light.onMs, light.offMs);
+             }
+         }
+diff --git a/services/core/java/com/android/server/pm/PackageInstallerSession.java b/services/core/java/com/android/server/pm/PackageInstallerSession.java
+index 0e7863e86..8f38b635b 100644
+--- a/services/core/java/com/android/server/pm/PackageInstallerSession.java
++++ b/services/core/java/com/android/server/pm/PackageInstallerSession.java
+@@ -1839,9 +1839,14 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
+             long fsVerityEnabledApksSizeBytes = 0;
+             List<File> files = getAddedApksLocked();
+             for (var file : files) {
+-                if (new File(file.getPath() + V4Signature.EXT).exists()) {
+-                    VerityUtils.setUpFsverity(file.getPath());
+-                    fsVerityEnabledApksSizeBytes += file.length();
++                File v4SigFile = new File(file.getPath() + V4Signature.EXT);
++                if (v4SigFile.exists()) {
++                    if (VerityUtils.isFsVeritySupported()) {
++                        VerityUtils.setUpFsverity(file.getPath());
++                        fsVerityEnabledApksSizeBytes += file.length();
++                    } else {
++                        v4SigFile.delete();
++                    }
+                 }
+             }
+             if (fsVerityEnabledApksSizeBytes > 0) {
+diff --git a/services/core/java/com/android/server/pm/PackageVerityExt.java b/services/core/java/com/android/server/pm/PackageVerityExt.java
+index 83972db25..9f57c65fb 100644
+--- a/services/core/java/com/android/server/pm/PackageVerityExt.java
++++ b/services/core/java/com/android/server/pm/PackageVerityExt.java
+@@ -158,6 +158,9 @@ public class PackageVerityExt {
+     }
+ 
+     public static void checkFsVerity(AndroidPackage pkg) throws PackageManagerException {
++        if (!VerityUtils.isFsVeritySupported()) {
++            return;
++        }
+         // base APK is considered to be a split too
+         for (AndroidPackageSplit split : pkg.getSplits()) {
+             String apkPath = split.getPath();
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index 5b7fe0876..2996b83c8 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -699,6 +699,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+     private SingleKeyGestureDetector mSingleKeyGestureDetector;
+     private GestureLauncherService mGestureLauncherService;
++    private Mi5HardwareController mMi5HardwareController;
+     private ButtonOverridePermissionChecker mButtonOverridePermissionChecker;
+ 
+     private boolean mLockNowPending = false;
+@@ -4428,6 +4429,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         final int displayId = event.getDisplayId();
+         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
+ 
++        if (mMi5HardwareController != null
++                && mMi5HardwareController.handleKeyBeforeQueueing(event, interactive, isInjected)) {
++            return 0;
++        }
++
+         if (DEBUG_INPUT) {
+             // If screen is off then we treat the case where the keyguard is open but hidden
+             // the same as if it were open and in front.
+@@ -5373,6 +5379,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         setPendingSleepingGroup(displayGroupId);
+ 
+         mKeyguardDelegate.onStartedGoingToSleep(pmSleepReason);
++        if (mMi5HardwareController != null) {
++            mMi5HardwareController.onScreenSleep();
++        }
+     }
+ 
+     // Called on the PowerManager's Notifier thread.
+@@ -5452,6 +5461,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+             applyKeyguardOcclusionChange();
+         }
+         mKeyguardDelegate.onStartedWakingUp(pmWakeReason, mPowerButtonLaunchGestureTriggered);
++        if (mMi5HardwareController != null) {
++            mMi5HardwareController.onScreenWake();
++        }
+ 
+         mPowerButtonLaunchGestureTriggered = false;
+     }
+@@ -5917,6 +5929,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+         mAutofillManagerInternal = LocalServices.getService(AutofillManagerInternal.class);
+         mGestureLauncherService = LocalServices.getService(GestureLauncherService.class);
++        mMi5HardwareController = new Mi5HardwareController(mContext, mHandler);
+     }
+ 
+     /** {@inheritDoc} */
+diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
+index 505530cc2..9039b61b5 100644
+--- a/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -2339,6 +2339,9 @@ public final class PowerManagerService extends SystemService
+             }
+ 
+             mNotifier.onUserActivity(powerGroup.getGroupId(), event, uid);
++            if (event == PowerManager.USER_ACTIVITY_EVENT_TOUCH) {
++                com.android.server.policy.Mi5HardwareController.notifyScreenTouch();
++            }
+             mAttentionDetector.onUserActivity(eventTime, event);
+ 
+             if (mScreenTimeoutOverridePolicy != null) {
+diff --git a/services/core/java/com/android/server/security/FileIntegrity.java b/services/core/java/com/android/server/security/FileIntegrity.java
+index b8f187e0e..587a6671c 100644
+--- a/services/core/java/com/android/server/security/FileIntegrity.java
++++ b/services/core/java/com/android/server/security/FileIntegrity.java
+@@ -63,6 +63,9 @@ public final class FileIntegrity {
+     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
+     public static void setUpFsVerity(@NonNull ParcelFileDescriptor parcelFileDescriptor)
+             throws IOException {
++        if (!VerityUtils.isFsVeritySupported()) {
++            return;
++        }
+         VerityUtils.setUpFsverity(parcelFileDescriptor.getFd());
+     }
+ }
+diff --git a/services/core/java/com/android/server/policy/Mi5HardwareController.java b/services/core/java/com/android/server/policy/Mi5HardwareController.java
+new file mode 100644
+index 000000000..4c17746fc
+--- /dev/null
++++ b/services/core/java/com/android/server/policy/Mi5HardwareController.java
+@@ -0,0 +1,365 @@
++/*
++ * Copyright (C) 2026 Xiaomi Mi 5 GrapheneOS Port
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.server.policy;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CameraManager;
++import android.hardware.input.InputManager;
++import android.hardware.input.InputManagerGlobal;
++import android.media.AudioManager;
++import android.os.Handler;
++import android.os.PowerManager;
++import android.os.SystemClock;
++import android.os.UserHandle;
++import android.os.VibrationEffect;
++import android.os.Vibrator;
++import android.provider.Settings;
++import android.util.Slog;
++import android.view.KeyEvent;
++
++import com.android.server.LocalServices;
++import com.android.server.lights.LightsManager;
++import com.android.server.lights.LogicalLight;
++
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++
++/**
++ * Controls Xiaomi Mi 5 hardware buttons, capacitive backlight LEDs,
++ * fingerprint capacitive tap-to-home / wakeup, key swap, and screen-off shortcuts.
++ */
++public final class Mi5HardwareController {
++    private static final String TAG = "Mi5HardwareController";
++
++    private static final String FPC_KEYEVENTS_PATH =
++            "/sys/bus/platform/devices/soc:fpc_fpc1020/enable_key_events";
++    private static final String FPC_WAKEUP_PATH =
++            "/sys/bus/platform/devices/soc:fpc_fpc1020/enable_wakeup";
++
++    private static volatile Mi5HardwareController sInstance;
++
++    private final Context mContext;
++    private final Handler mHandler;
++    private LogicalLight mButtonsLight;
++    private final AudioManager mAudioManager;
++    private final PowerManager mPowerManager;
++    private final Vibrator mVibrator;
++    private final CameraManager mCameraManager;
++
++    private volatile boolean mScreenOn = true;
++    private volatile boolean mBacklightEnabled = true;
++    private volatile boolean mBacklightOnlyOnKey = false;
++    private volatile int mBacklightTimeoutMs = 5000;
++    private volatile int mBacklightBrightness = 180; // 0..255
++    private volatile boolean mSwapBackRecents = false;
++    private volatile boolean mDisableHwKeys = false;
++    private volatile boolean mFpTapHome = false;
++    private volatile boolean mFpWakeup = true;
++    private volatile boolean mHomeWakeup = true;
++    private volatile boolean mLongPressPowerTorch = false;
++    private volatile boolean mVolBtnMusicControls = false;
++
++    private boolean mTorchEnabled = false;
++    private boolean mPowerTorchTriggered = false;
++    private boolean mVolMusicTriggered = false;
++    private int mPendingVolKeyCode = 0;
++
++    private final Runnable mTurnOffButtonsRunnable = () -> {
++        if (mButtonsLight != null) {
++            mButtonsLight.turnOff();
++        }
++    };
++
++    private final Runnable mPowerTorchRunnable = () -> {
++        if (!mScreenOn && mLongPressPowerTorch) {
++            mPowerTorchTriggered = true;
++            toggleTorch();
++        }
++    };
++
++    private final Runnable mVolMusicRunnable = () -> {
++        if (!mScreenOn && mVolBtnMusicControls && mPendingVolKeyCode != 0) {
++            mVolMusicTriggered = true;
++            int mediaKey = (mPendingVolKeyCode == KeyEvent.KEYCODE_VOLUME_UP)
++                    ? KeyEvent.KEYCODE_MEDIA_NEXT
++                    : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
++            dispatchMediaKey(mediaKey);
++            vibrateShort();
++        }
++    };
++
++    public Mi5HardwareController(Context context, Handler handler) {
++        mContext = context;
++        mHandler = handler;
++        LightsManager lights = LocalServices.getService(LightsManager.class);
++        mButtonsLight = (lights != null) ? lights.getLight(LightsManager.LIGHT_ID_BUTTONS) : null;
++        mAudioManager = context.getSystemService(AudioManager.class);
++        mPowerManager = context.getSystemService(PowerManager.class);
++        mVibrator = context.getSystemService(Vibrator.class);
++        mCameraManager = context.getSystemService(CameraManager.class);
++
++        if (mCameraManager != null) {
++            mCameraManager.registerTorchCallback(new CameraManager.TorchCallback() {
++                @Override
++                public void onTorchModeChanged(String cameraId, boolean enabled) {
++                    mTorchEnabled = enabled;
++                }
++            }, mHandler);
++        }
++
++        registerObservers();
++        loadSettings();
++        sInstance = this;
++    }
++
++    public static void notifyScreenTouch() {
++        Mi5HardwareController inst = sInstance;
++        if (inst != null) {
++            inst.onScreenTouch();
++        }
++    }
++
++    private void registerObservers() {
++        ContentResolver cr = mContext.getContentResolver();
++        ContentObserver observer = new ContentObserver(mHandler) {
++            @Override
++            public void onChange(boolean selfChange) {
++                loadSettings();
++            }
++        };
++        String[] keys = new String[] {
++                "mi5_button_backlight_enabled",
++                "mi5_button_backlight_only_on_key",
++                "mi5_button_backlight_timeout",
++                "mi5_button_backlight_brightness",
++                "mi5_swap_back_recents",
++                "mi5_disable_hw_keys",
++                "mi5_fp_tap_home",
++                "mi5_fp_wakeup",
++                "mi5_home_wakeup",
++                "mi5_long_press_power_torch",
++                "mi5_volbtn_music_controls",
++        };
++        for (String key : keys) {
++            cr.registerContentObserver(Settings.Global.getUriFor(key),
++                    false, observer, UserHandle.USER_ALL);
++        }
++    }
++
++    private void loadSettings() {
++        ContentResolver cr = mContext.getContentResolver();
++        mBacklightEnabled = Settings.Global.getInt(cr, "mi5_button_backlight_enabled", 1) != 0;
++        mBacklightOnlyOnKey = Settings.Global.getInt(cr, "mi5_button_backlight_only_on_key", 0) != 0;
++        mBacklightTimeoutMs = Settings.Global.getInt(cr, "mi5_button_backlight_timeout", 5000);
++        int br = Settings.Global.getInt(cr, "mi5_button_backlight_brightness", 180);
++        mBacklightBrightness = Math.max(10, Math.min(255, br));
++        mSwapBackRecents = Settings.Global.getInt(cr, "mi5_swap_back_recents", 0) != 0;
++        mDisableHwKeys = Settings.Global.getInt(cr, "mi5_disable_hw_keys", 0) != 0;
++        mFpTapHome = Settings.Global.getInt(cr, "mi5_fp_tap_home", 0) != 0;
++        mFpWakeup = Settings.Global.getInt(cr, "mi5_fp_wakeup", 1) != 0;
++        mHomeWakeup = Settings.Global.getInt(cr, "mi5_home_wakeup", 1) != 0;
++        mLongPressPowerTorch = Settings.Global.getInt(cr, "mi5_long_press_power_torch", 0) != 0;
++        mVolBtnMusicControls = Settings.Global.getInt(cr, "mi5_volbtn_music_controls", 0) != 0;
++
++        writeSysfs(FPC_KEYEVENTS_PATH, (mFpTapHome && !mDisableHwKeys) ? "1" : "0");
++        writeSysfs(FPC_WAKEUP_PATH, mFpWakeup ? "1" : "0");
++
++        if (!mBacklightEnabled || mDisableHwKeys || !mScreenOn) {
++            turnOffButtons();
++        } else {
++            illuminateButtons();
++        }
++    }
++
++    public void onScreenWake() {
++        mScreenOn = true;
++        mHandler.removeCallbacks(mPowerTorchRunnable);
++        mHandler.removeCallbacks(mVolMusicRunnable);
++        if (!mBacklightOnlyOnKey) {
++            illuminateButtons();
++        }
++    }
++
++    public void onScreenSleep() {
++        mScreenOn = false;
++        turnOffButtons();
++    }
++
++    private void onScreenTouch() {
++        if (mScreenOn && mBacklightEnabled && !mDisableHwKeys && !mBacklightOnlyOnKey) {
++            illuminateButtons();
++        }
++    }
++
++    private void illuminateButtons() {
++        if (mButtonsLight == null || !mScreenOn || !mBacklightEnabled || mDisableHwKeys) {
++            return;
++        }
++        mHandler.removeCallbacks(mTurnOffButtonsRunnable);
++        mButtonsLight.setBrightness(mBacklightBrightness / 255.0f);
++        if (mBacklightTimeoutMs > 0) {
++            mHandler.postDelayed(mTurnOffButtonsRunnable, mBacklightTimeoutMs);
++        }
++    }
++
++    private void turnOffButtons() {
++        mHandler.removeCallbacks(mTurnOffButtonsRunnable);
++        if (mButtonsLight != null) {
++            mButtonsLight.turnOff();
++        }
++    }
++
++    /**
++     * Called from PhoneWindowManager.interceptKeyBeforeQueueing.
++     * @return true if the event was consumed and should not be processed further.
++     */
++    public boolean handleKeyBeforeQueueing(KeyEvent event, boolean interactive, boolean isInjected) {
++        final int keyCode = event.getKeyCode();
++        final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
++        final boolean isVirtualHwKey = (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0;
++
++        // 1. Capacitive hardware buttons (Back / AppSwitch / Home)
++        if (!isInjected && isVirtualHwKey
++                && (keyCode == KeyEvent.KEYCODE_BACK
++                    || keyCode == KeyEvent.KEYCODE_APP_SWITCH
++                    || keyCode == KeyEvent.KEYCODE_HOME)) {
++            if (mDisableHwKeys) {
++                return true;
++            }
++            if (down && interactive) {
++                illuminateButtons();
++            }
++            if (mSwapBackRecents
++                    && (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_APP_SWITCH)) {
++                int swappedCode = (keyCode == KeyEvent.KEYCODE_BACK)
++                        ? KeyEvent.KEYCODE_APP_SWITCH
++                        : KeyEvent.KEYCODE_BACK;
++                injectSwappedKey(event, swappedCode);
++                return true;
++            }
++            return false;
++        }
++
++        // 1b. Physical Home button click wakes lockscreen when screen is off
++        if (!interactive && !isInjected && !isVirtualHwKey && keyCode == KeyEvent.KEYCODE_HOME) {
++            if (mHomeWakeup && down && mPowerManager != null) {
++                mPowerManager.wakeUp(SystemClock.uptimeMillis(),
++                        PowerManager.WAKE_REASON_WAKE_KEY, "mi5_home_wake");
++            }
++            return true;
++        }
++
++        // 2. Screen-off long-press Power -> Torch
++        if (!interactive && mLongPressPowerTorch && keyCode == KeyEvent.KEYCODE_POWER && !isInjected) {
++            if (down) {
++                if (event.getRepeatCount() == 0) {
++                    mPowerTorchTriggered = false;
++                    mHandler.removeCallbacks(mPowerTorchRunnable);
++                    mHandler.postDelayed(mPowerTorchRunnable, 500);
++                }
++                // Consume DOWN so screen stays off while waiting for long-press
++                return true;
++            } else {
++                mHandler.removeCallbacks(mPowerTorchRunnable);
++                if (mPowerTorchTriggered) {
++                    mPowerTorchTriggered = false;
++                } else if (mPowerManager != null) {
++                    // Short press: wake screen normally
++                    mPowerManager.wakeUp(SystemClock.uptimeMillis(),
++                            PowerManager.WAKE_REASON_POWER_BUTTON, "mi5_power_short_press");
++                }
++                return true;
++            }
++        }
++
++        // 3. Screen-off long-press Volume -> Next/Previous music track
++        if (!interactive && mVolBtnMusicControls && !isInjected
++                && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
++                && mAudioManager != null && mAudioManager.isMusicActive()) {
++            if (down) {
++                if (event.getRepeatCount() == 0) {
++                    mVolMusicTriggered = false;
++                    mPendingVolKeyCode = keyCode;
++                    mHandler.removeCallbacks(mVolMusicRunnable);
++                    mHandler.postDelayed(mVolMusicRunnable, 400);
++                }
++                return true;
++            } else {
++                mHandler.removeCallbacks(mVolMusicRunnable);
++                if (!mVolMusicTriggered) {
++                    // Short press: adjust volume normally
++                    int dir = (keyCode == KeyEvent.KEYCODE_VOLUME_UP)
++                            ? AudioManager.ADJUST_RAISE
++                            : AudioManager.ADJUST_LOWER;
++                    mAudioManager.adjustSuggestedStreamVolume(dir, AudioManager.USE_DEFAULT_STREAM_TYPE, 0);
++                }
++                mVolMusicTriggered = false;
++                mPendingVolKeyCode = 0;
++                return true;
++            }
++        }
++
++        return false;
++    }
++
++    private void injectSwappedKey(KeyEvent orig, int newKeyCode) {
++        long now = SystemClock.uptimeMillis();
++        // Clear FLAG_VIRTUAL_HARD_KEY so the injected event is not re-intercepted.
++        int flags = orig.getFlags() & ~KeyEvent.FLAG_VIRTUAL_HARD_KEY;
++        KeyEvent swapped = new KeyEvent(
++                orig.getDownTime(), now, orig.getAction(), newKeyCode,
++                orig.getRepeatCount(), orig.getMetaState(), orig.getDeviceId(),
++                orig.getScanCode(), flags, orig.getSource());
++        InputManagerGlobal.getInstance().injectInputEvent(
++                swapped, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
++    }
++
++    private void toggleTorch() {
++        if (mCameraManager == null) return;
++        try {
++            for (String id : mCameraManager.getCameraIdList()) {
++                CameraCharacteristics cc = mCameraManager.getCameraCharacteristics(id);
++                Boolean hasFlash = cc.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
++                Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
++                if (Boolean.TRUE.equals(hasFlash)
++                        && facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
++                    mCameraManager.setTorchMode(id, !mTorchEnabled);
++                    vibrateShort();
++                    return;
++                }
++            }
++        } catch (Exception e) {
++            Slog.w(TAG, "Failed to toggle torch", e);
++        }
++    }
++
++    private void dispatchMediaKey(int keyCode) {
++        if (mAudioManager == null) return;
++        long now = SystemClock.uptimeMillis();
++        mAudioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
++        mAudioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
++    }
++
++    private void vibrateShort() {
++        if (mVibrator != null && mVibrator.hasVibrator()) {
++            mVibrator.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE));
++        }
++    }
++
++    private static void writeSysfs(String path, String value) {
++        File file = new File(path);
++        if (!file.exists()) return;
++        try (FileOutputStream fos = new FileOutputStream(file)) {
++            fos.write(value.getBytes());
++        } catch (IOException e) {
++            Slog.w(TAG, "Failed to write " + path + "=" + value, e);
++        }
++    }
++}

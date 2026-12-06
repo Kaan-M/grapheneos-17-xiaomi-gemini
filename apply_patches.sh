@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 <path-to-grapheneos-17-source-root>"
+    exit 1
+fi
+
+GOS_ROOT="$(cd "$1" && pwd)"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "=== Copying device and hardware trees into ${GOS_ROOT} ==="
+mkdir -p "${GOS_ROOT}/device/xiaomi" "${GOS_ROOT}/hardware"
+rm -rf "${GOS_ROOT}/device/xiaomi/gemini" \
+       "${GOS_ROOT}/device/xiaomi/msm8996-common" \
+       "${GOS_ROOT}/hardware/xiaomi"
+cp -a "${REPO_DIR}/device/xiaomi/gemini" "${GOS_ROOT}/device/xiaomi/"
+cp -a "${REPO_DIR}/device/xiaomi/msm8996-common" "${GOS_ROOT}/device/xiaomi/"
+cp -a "${REPO_DIR}/hardware/xiaomi" "${GOS_ROOT}/hardware/"
+
+REPOS=(
+    "build/make"
+    "frameworks/av"
+    "frameworks/base"
+    "frameworks/native"
+    "packages/apps/Settings"
+    "packages/modules/Bluetooth"
+    "packages/modules/Connectivity"
+    "packages/modules/Wifi"
+    "system/bpf"
+    "system/core"
+    "system/memory/libion"
+    "system/netd"
+    "system/sepolicy"
+    "system/zygote"
+)
+
+echo "=== Applying GrapheneOS 17 patches ==="
+for repo in "${REPOS[@]}"; do
+    patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
+    target_dir="${GOS_ROOT}/${repo}"
+    if [ ! -f "${patch_file}" ]; then
+        echo "WARNING: Missing ${patch_file}, skipping."
+        continue
+    fi
+    if [ ! -d "${target_dir}" ]; then
+        echo "ERROR: Target directory ${target_dir} does not exist!"
+        exit 1
+    fi
+    echo "Applying ${patch_file##*/} -> ${repo}"
+    if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
+        git -C "${target_dir}" apply "${patch_file}"
+    else
+        echo "  (already applied or conflict — checking reverse)"
+        if git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+            echo "  Already applied, skipping."
+        else
+            echo "ERROR: Failed to apply ${patch_file} to ${repo}"
+            exit 1
+        fi
+    fi
+done
+
+echo "=== Done! Place proprietary vendor/xiaomi/{gemini,msm8996-common} blobs and build: ==="
+echo "  cd ${GOS_ROOT}"
+echo "  source build/envsetup.sh"
+echo "  lunch gemini-cur-userdebug"
+echo "  m otapackage"

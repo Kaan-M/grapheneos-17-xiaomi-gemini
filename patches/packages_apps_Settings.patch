@@ -1,0 +1,827 @@
+diff --git a/res/values/strings_google.xml b/res/values/strings_google.xml
+index 2e5d5dc..272719b 100644
+--- a/res/values/strings_google.xml
++++ b/res/values/strings_google.xml
+@@ -18,8 +18,8 @@
+ 
+     <!-- SettingsIntelligenceGoogle -->
+     <string name="charge_limit_indexing_keywords"/>
+-    <string name="charging_optimization_footer_message_charging_limit"/>
+-    <string name="charging_optimization_entry_summary_charge_limit"/>
+-    <string name="charging_optimization_summary_off"/>
+-    <string name="charging_optimization_title"/>
++    <string name="charging_optimization_footer_message_charging_limit">To protect battery health, charging stops at %1$s. Turn this off to charge to %2$s.</string>
++    <string name="charging_optimization_entry_summary_charge_limit">Limit to %1$s</string>
++    <string name="charging_optimization_summary_off">Off</string>
++    <string name="charging_optimization_title">Charging optimization</string>
+ </resources>
+diff --git a/res/xml/system_dashboard_fragment.xml b/res/xml/system_dashboard_fragment.xml
+index f2aa636..9942789 100644
+--- a/res/xml/system_dashboard_fragment.xml
++++ b/res/xml/system_dashboard_fragment.xml
+@@ -113,6 +113,13 @@
+             android:fragment="com.android.settings.gestures.GestureSettings"
+             settings:controller="com.android.settings.gestures.GesturesSettingPreferenceController" />
+ 
++        <Preference
++            android:key="mi5_hardware_settings"
++            android:title="@string/mi5_hardware_title"
++            android:summary="@string/mi5_hardware_summary"
++            android:icon="@drawable/ic_settings_gestures"
++            android:fragment="com.android.settings.system.Mi5HardwareFragment" />
++
+         <SwitchPreferenceCompat
+             android:key="search_gesture_press_hold"
+             android:title="@string/search_gesture_feature_title"
+diff --git a/src/com/android/settings/core/gateway/SettingsGateway.java b/src/com/android/settings/core/gateway/SettingsGateway.java
+index d1ac014..31160f0 100644
+--- a/src/com/android/settings/core/gateway/SettingsGateway.java
++++ b/src/com/android/settings/core/gateway/SettingsGateway.java
+@@ -230,6 +230,7 @@ public class SettingsGateway {
+      * security exception if the fragment it needs to display is not in this list.
+      */
+     public static final String[] ENTRY_FRAGMENTS = {
++            com.android.settings.system.Mi5HardwareFragment.class.getName(),
+             com.android.settings.applications.AppNativeDebuggingFragment.class.getName(),
+             com.android.settings.applications.AppMemtagFragment.class.getName(),
+             com.android.settings.applications.AppHardenedMallocFragment.class.getName(),
+diff --git a/src/com/android/settings/fuelgauge/BatteryChargingOptimizationFragment.java b/src/com/android/settings/fuelgauge/BatteryChargingOptimizationFragment.java
+index cfc7bc2..ec56a89 100644
+--- a/src/com/android/settings/fuelgauge/BatteryChargingOptimizationFragment.java
++++ b/src/com/android/settings/fuelgauge/BatteryChargingOptimizationFragment.java
+@@ -1,20 +1,32 @@
+ package com.android.settings.fuelgauge;
+ 
++import android.content.ContentResolver;
++import android.content.Context;
+ import android.ext.power.BatteryChargeLimit;
+ import android.ext.settings.BoolSetting;
+ import android.icu.text.NumberFormat;
+ import android.os.RemoteException;
++import android.provider.Settings;
+ import android.util.Log;
+ 
++import androidx.preference.PreferenceScreen;
++
+ import com.android.settings.R;
+ import com.android.settings.ext.BoolSettingFragment;
+ import com.android.settingslib.widget.FooterPreference;
++import com.android.settingslib.widget.SliderPreference;
+ import com.google.android.settings.fuelgauge.GoogleBattery;
+ 
+ import vendor.google.google_battery.IGoogleBattery;
+ 
+ public class BatteryChargingOptimizationFragment extends BoolSettingFragment {
+     private static final String TAG = "BatteryChargingOptimizationFragment";
++    private static final String KEY_STOP_LEVEL = "mi5_charge_stop_level";
++    private static final String KEY_START_LEVEL = "mi5_charge_start_level";
++
++    private SliderPreference mStopSlider;
++    private SliderPreference mStartSlider;
++    private FooterPreference mFooter;
+ 
+     @Override
+     protected boolean interceptMainSwitchChange(boolean newValue) {
+@@ -29,7 +41,8 @@ public class BatteryChargingOptimizationFragment extends BoolSettingFragment {
+     static boolean setChargingPolicy(int policy) {
+         IGoogleBattery service = GoogleBattery.getService();
+         if (service == null) {
+-            return false;
++            // Non-Pixel devices (e.g. Xiaomi Mi 5) enforce charge limit via BatteryService sysfs.
++            return "Xiaomi".equals(android.os.Build.MANUFACTURER);
+         }
+         try {
+             service.setChargingPolicy(policy);
+@@ -53,30 +66,134 @@ public class BatteryChargingOptimizationFragment extends BoolSettingFragment {
+ 
+     @Override
+     protected CharSequence getMainSwitchTitle() {
++        int stop = getStopLevel(requireContext());
+         return requireContext().getString(
+                 R.string.charging_optimization_entry_summary_charge_limit,
+-                NumberFormat.getPercentInstance().format(BatteryChargeLimit.CHARGE_LEVEL / 100f));
++                NumberFormat.getPercentInstance().format(stop / 100f));
+     }
+ 
+     @Override
+-    protected void onMainSwitchChanged(boolean state) {
+-        footer.setVisible(getSetting().get(requireContext()));
++    protected void addExtraPrefs(PreferenceScreen screen) {
++        Context ctx = requireContext();
++        int stop = getStopLevel(ctx);
++        int start = getStartLevel(ctx, stop);
++        boolean enabled = getSetting().get(ctx);
++
++        mStopSlider = new SliderPreference(ctx);
++        mStopSlider.setKey(KEY_STOP_LEVEL);
++        mStopSlider.setTitle(R.string.mi5_charge_stop_title);
++        mStopSlider.setMin(50);
++        mStopSlider.setMax(95);
++        mStopSlider.setSliderIncrement(5);
++        mStopSlider.setShowSliderValue(true);
++        mStopSlider.setLabelFormater(v -> Math.round(v) + "%");
++        mStopSlider.setValue(stop);
++        mStopSlider.setSummary(formatPercent(stop));
++        mStopSlider.setEnabled(enabled);
++        mStopSlider.setOnPreferenceChangeListener((pref, newValue) -> {
++            int newStop = snap5(Math.max(50, Math.min(95, (Integer) newValue)));
++            ContentResolver cr = requireContext().getContentResolver();
++            Settings.Global.putInt(cr, KEY_STOP_LEVEL, newStop);
++            mStopSlider.setSummary(formatPercent(newStop));
++
++            int curStart = getStartLevel(requireContext(), newStop);
++            if (mStartSlider != null && mStartSlider.getValue() > curStart) {
++                Settings.Global.putInt(cr, KEY_START_LEVEL, curStart);
++                mStartSlider.setValue(curStart);
++                mStartSlider.setSummary(formatPercent(curStart));
++            }
++            updateDynamicTexts(newStop);
++            return true;
++        });
++        screen.addPreference(mStopSlider);
++
++        mStartSlider = new SliderPreference(ctx);
++        mStartSlider.setKey(KEY_START_LEVEL);
++        mStartSlider.setTitle(R.string.mi5_charge_start_title);
++        mStartSlider.setMin(30);
++        mStartSlider.setMax(90);
++        mStartSlider.setSliderIncrement(5);
++        mStartSlider.setShowSliderValue(true);
++        mStartSlider.setLabelFormater(v -> Math.round(v) + "%");
++        mStartSlider.setValue(start);
++        mStartSlider.setSummary(formatPercent(start));
++        mStartSlider.setEnabled(enabled);
++        mStartSlider.setOnPreferenceChangeListener((pref, newValue) -> {
++            int curStop = getStopLevel(requireContext());
++            int rawStart = snap5((Integer) newValue);
++            int clampedStart = Math.max(30, Math.min(curStop - 5, rawStart));
++            Settings.Global.putInt(requireContext().getContentResolver(),
++                    KEY_START_LEVEL, clampedStart);
++            mStartSlider.setSummary(formatPercent(clampedStart));
++            if (clampedStart != rawStart) {
++                mStartSlider.setValue(clampedStart);
++                return false;
++            }
++            return true;
++        });
++        screen.addPreference(mStartSlider);
+     }
+ 
+-    private FooterPreference footer;
++    @Override
++    protected void onMainSwitchChanged(boolean state) {
++        if (mStopSlider != null) {
++            mStopSlider.setEnabled(state);
++        }
++        if (mStartSlider != null) {
++            mStartSlider.setEnabled(state);
++        }
++        if (mFooter != null) {
++            mFooter.setVisible(state);
++        }
++    }
+ 
+     @Override
+     protected FooterPreference makeFooterPref(FooterPreference.Builder builder) {
++        int stop = getStopLevel(requireContext());
+         String text = requireContext().getString(
+                 R.string.charging_optimization_footer_message_charging_limit,
+-                NumberFormat.getPercentInstance().format(BatteryChargeLimit.CHARGE_LEVEL / 100f),
++                NumberFormat.getPercentInstance().format(stop / 100f),
+                 NumberFormat.getPercentInstance().format(1f));
+ 
+         builder.setTitle(text);
+ 
+         FooterPreference pref = builder.build();
+         pref.setVisible(getSetting().get(requireContext()));
+-        this.footer = pref;
++        this.mFooter = pref;
+         return pref;
+     }
++
++    private void updateDynamicTexts(int stop) {
++        if (mainSwitch != null) {
++            mainSwitch.setTitle(requireContext().getString(
++                    R.string.charging_optimization_entry_summary_charge_limit,
++                    NumberFormat.getPercentInstance().format(stop / 100f)));
++        }
++        if (mFooter != null) {
++            mFooter.setTitle(requireContext().getString(
++                    R.string.charging_optimization_footer_message_charging_limit,
++                    NumberFormat.getPercentInstance().format(stop / 100f),
++                    NumberFormat.getPercentInstance().format(1f)));
++        }
++    }
++
++    private static int snap5(int v) {
++        return Math.round(v / 5f) * 5;
++    }
++
++    private static String formatPercent(int pct) {
++        return NumberFormat.getPercentInstance().format(pct / 100f);
++    }
++
++    static int getStopLevel(Context ctx) {
++        int raw = Settings.Global.getInt(ctx.getContentResolver(),
++                KEY_STOP_LEVEL, BatteryChargeLimit.CHARGE_LEVEL);
++        return snap5(Math.max(50, Math.min(95, raw)));
++    }
++
++    static int getStartLevel(Context ctx, int stop) {
++        int raw = Settings.Global.getInt(ctx.getContentResolver(),
++                KEY_START_LEVEL, Math.max(30, stop - 5));
++        return snap5(Math.max(30, Math.min(stop - 5, raw)));
++    }
+ }
+diff --git a/src/com/android/settings/fuelgauge/BatteryChargingOptimizationPrefController.java b/src/com/android/settings/fuelgauge/BatteryChargingOptimizationPrefController.java
+index eade15a..1795e47 100644
+--- a/src/com/android/settings/fuelgauge/BatteryChargingOptimizationPrefController.java
++++ b/src/com/android/settings/fuelgauge/BatteryChargingOptimizationPrefController.java
+@@ -17,8 +17,9 @@ public class BatteryChargingOptimizationPrefController extends BoolSettingFragme
+ 
+     @Override
+     protected CharSequence getSummaryOn() {
++        int stop = BatteryChargingOptimizationFragment.getStopLevel(mContext);
+         return mContext.getString(R.string.charging_optimization_entry_summary_charge_limit,
+-                        NumberFormat.getPercentInstance().format(BatteryChargeLimit.CHARGE_LEVEL / 100f));
++                        NumberFormat.getPercentInstance().format(stop / 100f));
+     }
+ 
+     @Override
+diff --git a/src/com/android/settings/fuelgauge/batterytip/tips/BatteryDefenderTip.java b/src/com/android/settings/fuelgauge/batterytip/tips/BatteryDefenderTip.java
+index b43acac..efdbafa 100644
+--- a/src/com/android/settings/fuelgauge/batterytip/tips/BatteryDefenderTip.java
++++ b/src/com/android/settings/fuelgauge/batterytip/tips/BatteryDefenderTip.java
+@@ -29,6 +29,8 @@ import androidx.preference.Preference;
+ 
+ import com.android.settings.R;
+ import com.android.settings.Utils;
++import com.android.settings.core.SubSettingLauncher;
++import com.android.settings.fuelgauge.BatteryChargingOptimizationFragment;
+ import com.android.settings.overlay.FeatureFactory;
+ import com.android.settingslib.HelpUtils;
+ import com.android.settingslib.core.instrumentation.MetricsFeatureProvider;
+@@ -103,11 +105,18 @@ public class BatteryDefenderTip extends BatteryTip {
+                                     context,
+                                     context.getString(R.string.help_url_battery_defender),
+                                     /* backupContext= */ "");
+-                    ActivityCompat.startActivityForResult(
+-                            (Activity) preference.getContext(),
+-                            helpIntent,
+-                            /* requestCode= */ 0,
+-                            /* options= */ null);
++                    if (helpIntent != null && preference.getContext() instanceof Activity) {
++                        ActivityCompat.startActivityForResult(
++                                (Activity) preference.getContext(),
++                                helpIntent,
++                                /* requestCode= */ 0,
++                                /* options= */ null);
++                    } else {
++                        new SubSettingLauncher(context)
++                                .setDestination(BatteryChargingOptimizationFragment.class.getName())
++                                .setSourceMetricsCategory(SettingsEnums.FUELGAUGE_BATTERY_HISTORY_DETAIL)
++                                .launch();
++                    }
+                 });
+         cardPreference.setNegativeButtonVisible(true);
+ 
+@@ -122,6 +131,7 @@ public class BatteryDefenderTip extends BatteryTip {
+     }
+ 
+     private void resumeCharging(Context context) {
++        Settings.Global.putInt(context.getContentResolver(), "mi5_charge_limit_override", 1);
+         final Intent intent =
+                 FeatureFactory.getFeatureFactory()
+                         .getPowerUsageFeatureProvider()
+@@ -130,7 +140,7 @@ public class BatteryDefenderTip extends BatteryTip {
+             context.sendBroadcast(intent);
+         }
+ 
+-        Log.i(TAG, "send resume charging broadcast intent=" + intent);
++        Log.i(TAG, "resume charging override enabled, broadcast intent=" + intent);
+     }
+ 
+     private boolean isDefaultDefendMode(Context context) {
+diff --git a/res/values-tr/mi5_strings.xml b/res/values-tr/mi5_strings.xml
+new file mode 100644
+index 0000000..2fbff27
+--- /dev/null
++++ b/res/values-tr/mi5_strings.xml
+@@ -0,0 +1,79 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="mi5_hardware_title">Tuşlar ve LED</string>
++    <string name="mi5_hardware_summary">Kapasitif tuşlar, tuş ışığı, dokunmatik Home, RGB LED</string>
++
++    <string name="charging_optimization_title">Şarj optimizasyonu</string>
++    <string name="charging_optimization_summary_off">Kapalı</string>
++    <string name="charging_optimization_entry_summary_charge_limit">%1$s ile sınırla</string>
++    <string name="charging_optimization_footer_message_charging_limit">Pil ömrünü korumak için şarj %1$s seviyesinde donanımsal olarak durdurulur. %2$s seviyesine kadar şarj etmek için bu ayarı kapatın.</string>
++    <string name="mi5_charge_stop_title">Şarjı durdurma sınırı</string>
++    <string name="mi5_charge_start_title">Yeniden şarj başlama seviyesi</string>
++
++    <string name="mi5_backlight_category">Tuş aydınlatması</string>
++    <string name="mi5_backlight_enabled_title">Tuş ışıklarını etkinleştir</string>
++    <string name="mi5_backlight_enabled_summary">Sol ve sağ kapasitif tuş LED\'lerini aç</string>
++    <string name="mi5_backlight_only_on_key_title">Yalnızca tuşlara basıldığında aydınlat</string>
++    <string name="mi5_backlight_only_on_key_summary">Ekrana dokunulduğunda tuş ışıkları yanmasın</string>
++    <string name="mi5_backlight_timeout_title">Aydınlatma süresi</string>
++    <string name="mi5_backlight_brightness_title">Tuş ışığı parlaklığı</string>
++
++    <string-array name="mi5_backlight_timeout_entries">
++        <item>1 saniye</item>
++        <item>2 saniye</item>
++        <item>3 saniye</item>
++        <item>5 saniye</item>
++        <item>10 saniye</item>
++        <item>Ekran açıkken her zaman</item>
++    </string-array>
++
++    <string name="mi5_buttons_category">Donanım tuşları</string>
++    <string name="mi5_swap_back_recents_title">Geri ve Son Uygulamalar\'ı değiştir</string>
++    <string name="mi5_swap_back_recents_summary">Sol ve sağ kapasitif gezinme tuşlarının yerini anında değiştir</string>
++    <string name="mi5_fp_tap_home_title">Parmak izine dokunarak Home tuşu</string>
++    <string name="mi5_fp_tap_home_summary">Fiziksel tuşa basmadan parmak izi sensörüne dokunarak ana ekrana dön</string>
++    <string name="mi5_fp_wakeup_title">Ekran kapalıyken parmak iziyle uyandır</string>
++    <string name="mi5_fp_wakeup_summary">Ekran kapalıyken doğrudan parmak iziyle kilidi aç</string>
++    <string name="mi5_home_wakeup_title">Orta tuşa basınca ekranı uyandır</string>
++    <string name="mi5_home_wakeup_summary">Ekran kapalıyken fiziksel Home tuşuna basıldığında kilit ekranını aç</string>
++    <string name="mi5_disable_hw_keys_title">Kapasitif tuşları devre dışı bırak</string>
++    <string name="mi5_disable_hw_keys_summary">Hareketle gezinme kullanırken donanım tuşlarını kapat</string>
++    <string name="mi5_power_torch_title">Güç tuşuna uzun basınca fener</string>
++    <string name="mi5_power_torch_summary">Ekran kapalıyken güç tuşuna uzun basarak feneri aç/kapa</string>
++    <string name="mi5_vol_music_title">Ses tuşlarıyla şarkı değiştir</string>
++    <string name="mi5_vol_music_summary">Ekran kapalıyken ses tuşlarına uzun basarak sonraki/önceki parçaya geç</string>
++
++    <string name="mi5_led_category">Pil ve bildirim ışığı (RGB LED)</string>
++    <string name="mi5_batt_light_enabled_title">Pil şarj ışığı</string>
++    <string name="mi5_batt_light_enabled_summary">Şarj olurken veya pil düşükken RGB LED\'i göster</string>
++    <string name="mi5_batt_light_pulse_title">Düşük pilde yanıp sön</string>
++    <string name="mi5_batt_light_pulse_summary">Şarjda değilken pil düştüğünde LED yanıp sönsün</string>
++    <string name="mi5_batt_light_low_title">Düşük pil rengi</string>
++    <string name="mi5_batt_light_med_title">Şarj olurken renk</string>
++    <string name="mi5_batt_light_full_title">Tam şarj / %80 sınır rengi</string>
++    <string name="mi5_notif_light_pulse_title">Bildirim ışığı</string>
++    <string name="mi5_notif_light_pulse_summary">Bildirim geldiğinde RGB LED yanıp sönsün</string>
++    <string name="mi5_notif_light_color_title">Bildirim ışığı rengi</string>
++
++    <string-array name="mi5_led_color_entries">
++        <item>Kırmızı</item>
++        <item>Turuncu</item>
++        <item>Sarı</item>
++        <item>Yeşil</item>
++        <item>Camgöbeği</item>
++        <item>Mavi</item>
++        <item>Mor</item>
++        <item>Beyaz</item>
++    </string-array>
++
++    <string-array name="mi5_notif_color_entries">
++        <item>Uygulama varsayılanı</item>
++        <item>Beyaz</item>
++        <item>Mavi</item>
++        <item>Camgöbeği</item>
++        <item>Yeşil</item>
++        <item>Kırmızı</item>
++        <item>Turuncu</item>
++        <item>Mor</item>
++    </string-array>
++</resources>
+diff --git a/res/values/mi5_strings.xml b/res/values/mi5_strings.xml
+new file mode 100644
+index 0000000..c6a5f29
+--- /dev/null
++++ b/res/values/mi5_strings.xml
+@@ -0,0 +1,122 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="mi5_hardware_title">Buttons &amp; LED</string>
++    <string name="mi5_hardware_summary">Capacitive keys, backlight, fingerprint home, RGB LED</string>
++
++    <string name="mi5_charge_stop_title">Stop charging at</string>
++    <string name="mi5_charge_start_title">Resume charging below</string>
++
++    <string name="mi5_backlight_category">Button backlight</string>
++    <string name="mi5_backlight_enabled_title">Illuminate buttons</string>
++    <string name="mi5_backlight_enabled_summary">Turn on capacitive Back and Recents button LEDs</string>
++    <string name="mi5_backlight_only_on_key_title">Only illuminate when keys are pressed</string>
++    <string name="mi5_backlight_only_on_key_summary">Do not turn on button lights when touching the screen</string>
++    <string name="mi5_backlight_timeout_title">Backlight timeout</string>
++    <string name="mi5_backlight_brightness_title">Backlight brightness</string>
++
++    <string-array name="mi5_backlight_brightness_entries" translatable="false">
++        <item>10%</item>
++        <item>25%</item>
++        <item>40%</item>
++        <item>55%</item>
++        <item>70%</item>
++        <item>85%</item>
++        <item>100%</item>
++    </string-array>
++    <string-array name="mi5_backlight_brightness_values" translatable="false">
++        <item>25</item>
++        <item>64</item>
++        <item>102</item>
++        <item>140</item>
++        <item>180</item>
++        <item>217</item>
++        <item>255</item>
++    </string-array>
++
++    <string-array name="mi5_backlight_timeout_entries">
++        <item>1 second</item>
++        <item>2 seconds</item>
++        <item>3 seconds</item>
++        <item>5 seconds</item>
++        <item>10 seconds</item>
++        <item>Always on while screen is on</item>
++    </string-array>
++    <string-array name="mi5_backlight_timeout_values" translatable="false">
++        <item>1000</item>
++        <item>2000</item>
++        <item>3000</item>
++        <item>5000</item>
++        <item>10000</item>
++        <item>0</item>
++    </string-array>
++
++    <string name="mi5_buttons_category">Hardware buttons</string>
++    <string name="mi5_swap_back_recents_title">Swap Back &amp; Recents</string>
++    <string name="mi5_swap_back_recents_summary">Swap the left and right capacitive navigation buttons</string>
++    <string name="mi5_fp_tap_home_title">Touch fingerprint sensor for Home</string>
++    <string name="mi5_fp_tap_home_summary">Lightly tap the fingerprint sensor to go Home without clicking</string>
++    <string name="mi5_fp_wakeup_title">Wake screen with fingerprint</string>
++    <string name="mi5_fp_wakeup_summary">Allow unlocking directly from screen off</string>
++    <string name="mi5_home_wakeup_title">Wake screen with Home button</string>
++    <string name="mi5_home_wakeup_summary">Press the physical Home button to wake the lock screen</string>
++    <string name="mi5_disable_hw_keys_title">Disable capacitive buttons</string>
++    <string name="mi5_disable_hw_keys_summary">Disable hardware navigation keys (for gesture navigation)</string>
++    <string name="mi5_power_torch_title">Long-press power for flashlight</string>
++    <string name="mi5_power_torch_summary">While screen is off, long-press Power button to toggle flashlight</string>
++    <string name="mi5_vol_music_title">Volume buttons skip tracks</string>
++    <string name="mi5_vol_music_summary">While screen is off, long-press volume keys to switch music tracks</string>
++
++    <string name="mi5_led_category">Battery &amp; notification LED</string>
++    <string name="mi5_batt_light_enabled_title">Battery charging light</string>
++    <string name="mi5_batt_light_enabled_summary">Show RGB LED indicator while charging or low battery</string>
++    <string name="mi5_batt_light_pulse_title">Pulse when battery is low</string>
++    <string name="mi5_batt_light_pulse_summary">Blink LED when battery level is low and unplugged</string>
++    <string name="mi5_batt_light_low_title">Low battery color</string>
++    <string name="mi5_batt_light_med_title">Charging color</string>
++    <string name="mi5_batt_light_full_title">Charged / 80% limit color</string>
++    <string name="mi5_notif_light_pulse_title">Notification LED</string>
++    <string name="mi5_notif_light_pulse_summary">Blink RGB LED for incoming notifications</string>
++    <string name="mi5_notif_light_color_title">Notification LED color</string>
++
++    <string-array name="mi5_led_color_entries">
++        <item>Red</item>
++        <item>Orange</item>
++        <item>Yellow</item>
++        <item>Green</item>
++        <item>Cyan</item>
++        <item>Blue</item>
++        <item>Purple</item>
++        <item>White</item>
++    </string-array>
++    <string-array name="mi5_led_color_values" translatable="false">
++        <item>-65536</item>
++        <item>-32768</item>
++        <item>-256</item>
++        <item>-16711936</item>
++        <item>-16711681</item>
++        <item>-16776961</item>
++        <item>-65281</item>
++        <item>-1</item>
++    </string-array>
++
++    <string-array name="mi5_notif_color_entries">
++        <item>App default</item>
++        <item>White</item>
++        <item>Blue</item>
++        <item>Cyan</item>
++        <item>Green</item>
++        <item>Red</item>
++        <item>Orange</item>
++        <item>Purple</item>
++    </string-array>
++    <string-array name="mi5_notif_color_values" translatable="false">
++        <item>0</item>
++        <item>-1</item>
++        <item>-16776961</item>
++        <item>-16711681</item>
++        <item>-16711936</item>
++        <item>-65536</item>
++        <item>-32768</item>
++        <item>-65281</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/mi5_hardware_settings.xml b/res/xml/mi5_hardware_settings.xml
+new file mode 100644
+index 0000000..7797ade
+--- /dev/null
++++ b/res/xml/mi5_hardware_settings.xml
+@@ -0,0 +1,136 @@
++<?xml version="1.0" encoding="utf-8"?>
++<PreferenceScreen
++    xmlns:android="http://schemas.android.com/apk/res/android"
++    android:title="@string/mi5_hardware_title">
++
++    <PreferenceCategory
++        android:key="mi5_backlight_category"
++        android:title="@string/mi5_backlight_category">
++
++        <SwitchPreferenceCompat
++            android:key="mi5_button_backlight_enabled"
++            android:title="@string/mi5_backlight_enabled_title"
++            android:summary="@string/mi5_backlight_enabled_summary"
++            android:defaultValue="true" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_button_backlight_only_on_key"
++            android:title="@string/mi5_backlight_only_on_key_title"
++            android:summary="@string/mi5_backlight_only_on_key_summary"
++            android:dependency="mi5_button_backlight_enabled"
++            android:defaultValue="false" />
++
++        <ListPreference
++            android:key="mi5_button_backlight_timeout"
++            android:title="@string/mi5_backlight_timeout_title"
++            android:entries="@array/mi5_backlight_timeout_entries"
++            android:entryValues="@array/mi5_backlight_timeout_values"
++            android:dependency="mi5_button_backlight_enabled"
++            android:defaultValue="5000" />
++
++        <com.android.settingslib.widget.SliderPreference
++            android:key="mi5_button_backlight_brightness"
++            android:title="@string/mi5_backlight_brightness_title"
++            android:dependency="mi5_button_backlight_enabled" />
++    </PreferenceCategory>
++
++    <PreferenceCategory
++        android:key="mi5_buttons_category"
++        android:title="@string/mi5_buttons_category">
++
++        <SwitchPreferenceCompat
++            android:key="mi5_swap_back_recents"
++            android:title="@string/mi5_swap_back_recents_title"
++            android:summary="@string/mi5_swap_back_recents_summary"
++            android:defaultValue="false" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_fp_tap_home"
++            android:title="@string/mi5_fp_tap_home_title"
++            android:summary="@string/mi5_fp_tap_home_summary"
++            android:defaultValue="false" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_fp_wakeup"
++            android:title="@string/mi5_fp_wakeup_title"
++            android:summary="@string/mi5_fp_wakeup_summary"
++            android:defaultValue="true" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_home_wakeup"
++            android:title="@string/mi5_home_wakeup_title"
++            android:summary="@string/mi5_home_wakeup_summary"
++            android:defaultValue="true" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_disable_hw_keys"
++            android:title="@string/mi5_disable_hw_keys_title"
++            android:summary="@string/mi5_disable_hw_keys_summary"
++            android:defaultValue="false" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_long_press_power_torch"
++            android:title="@string/mi5_power_torch_title"
++            android:summary="@string/mi5_power_torch_summary"
++            android:defaultValue="false" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_volbtn_music_controls"
++            android:title="@string/mi5_vol_music_title"
++            android:summary="@string/mi5_vol_music_summary"
++            android:defaultValue="false" />
++    </PreferenceCategory>
++
++    <PreferenceCategory
++        android:key="mi5_led_category"
++        android:title="@string/mi5_led_category">
++
++        <SwitchPreferenceCompat
++            android:key="mi5_battery_light_enabled"
++            android:title="@string/mi5_batt_light_enabled_title"
++            android:summary="@string/mi5_batt_light_enabled_summary"
++            android:defaultValue="true" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_battery_light_pulse"
++            android:title="@string/mi5_batt_light_pulse_title"
++            android:summary="@string/mi5_batt_light_pulse_summary"
++            android:dependency="mi5_battery_light_enabled"
++            android:defaultValue="true" />
++
++        <ListPreference
++            android:key="mi5_battery_light_low_color"
++            android:title="@string/mi5_batt_light_low_title"
++            android:entries="@array/mi5_led_color_entries"
++            android:entryValues="@array/mi5_led_color_values"
++            android:dependency="mi5_battery_light_enabled" />
++
++        <ListPreference
++            android:key="mi5_battery_light_medium_color"
++            android:title="@string/mi5_batt_light_med_title"
++            android:entries="@array/mi5_led_color_entries"
++            android:entryValues="@array/mi5_led_color_values"
++            android:dependency="mi5_battery_light_enabled" />
++
++        <ListPreference
++            android:key="mi5_battery_light_full_color"
++            android:title="@string/mi5_batt_light_full_title"
++            android:entries="@array/mi5_led_color_entries"
++            android:entryValues="@array/mi5_led_color_values"
++            android:dependency="mi5_battery_light_enabled" />
++
++        <SwitchPreferenceCompat
++            android:key="mi5_notification_light_pulse"
++            android:title="@string/mi5_notif_light_pulse_title"
++            android:summary="@string/mi5_notif_light_pulse_summary"
++            android:defaultValue="true" />
++
++        <ListPreference
++            android:key="mi5_notification_light_color"
++            android:title="@string/mi5_notif_light_color_title"
++            android:entries="@array/mi5_notif_color_entries"
++            android:entryValues="@array/mi5_notif_color_values"
++            android:dependency="mi5_notification_light_pulse" />
++    </PreferenceCategory>
++
++</PreferenceScreen>
+diff --git a/src/com/android/settings/system/Mi5HardwareFragment.java b/src/com/android/settings/system/Mi5HardwareFragment.java
+new file mode 100644
+index 0000000..7d504e0
+--- /dev/null
++++ b/src/com/android/settings/system/Mi5HardwareFragment.java
+@@ -0,0 +1,162 @@
++/*
++ * Copyright (C) 2026 Xiaomi Mi 5 GrapheneOS Port
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.settings.system;
++
++import android.app.settings.SettingsEnums;
++import android.content.ContentResolver;
++import android.icu.text.NumberFormat;
++import android.os.Bundle;
++import android.provider.Settings;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.TwoStatePreference;
++
++import com.android.settings.R;
++import com.android.settings.SettingsPreferenceFragment;
++import com.android.settingslib.widget.SliderPreference;
++
++public class Mi5HardwareFragment extends SettingsPreferenceFragment
++        implements Preference.OnPreferenceChangeListener {
++
++    private static final String KEY_BACKLIGHT_ENABLED = "mi5_button_backlight_enabled";
++    private static final String KEY_BACKLIGHT_ONLY_ON_KEY = "mi5_button_backlight_only_on_key";
++    private static final String KEY_BACKLIGHT_TIMEOUT = "mi5_button_backlight_timeout";
++    private static final String KEY_BACKLIGHT_BRIGHTNESS = "mi5_button_backlight_brightness";
++    private static final String KEY_SWAP_BACK_RECENTS = "mi5_swap_back_recents";
++    private static final String KEY_FP_TAP_HOME = "mi5_fp_tap_home";
++    private static final String KEY_FP_WAKEUP = "mi5_fp_wakeup";
++    private static final String KEY_HOME_WAKEUP = "mi5_home_wakeup";
++    private static final String KEY_DISABLE_HW_KEYS = "mi5_disable_hw_keys";
++    private static final String KEY_POWER_TORCH = "mi5_long_press_power_torch";
++    private static final String KEY_VOL_MUSIC = "mi5_volbtn_music_controls";
++    private static final String KEY_BATT_LIGHT_ENABLED = "mi5_battery_light_enabled";
++    private static final String KEY_BATT_LIGHT_PULSE = "mi5_battery_light_pulse";
++    private static final String KEY_BATT_LIGHT_LOW = "mi5_battery_light_low_color";
++    private static final String KEY_BATT_LIGHT_MED = "mi5_battery_light_medium_color";
++    private static final String KEY_BATT_LIGHT_FULL = "mi5_battery_light_full_color";
++    private static final String KEY_NOTIF_LIGHT_PULSE = "mi5_notification_light_pulse";
++    private static final String KEY_NOTIF_LIGHT_COLOR = "mi5_notification_light_color";
++
++    @Override
++    public int getMetricsCategory() {
++        return SettingsEnums.SETTINGS_SYSTEM_CATEGORY;
++    }
++
++    @Override
++    public void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        addPreferencesFromResource(R.xml.mi5_hardware_settings);
++
++        ContentResolver cr = requireContext().getContentResolver();
++
++        bindGlobalSwitch(cr, KEY_BACKLIGHT_ENABLED, 1);
++        bindGlobalSwitch(cr, KEY_BACKLIGHT_ONLY_ON_KEY, 0);
++        bindGlobalList(cr, KEY_BACKLIGHT_TIMEOUT, "5000");
++
++        SliderPreference brSlider = findPreference(KEY_BACKLIGHT_BRIGHTNESS);
++        if (brSlider != null) {
++            int raw = Settings.Global.getInt(cr, KEY_BACKLIGHT_BRIGHTNESS, 180);
++            int pct = Math.round(raw * 100f / 255f / 5f) * 5;
++            pct = Math.max(10, Math.min(100, pct));
++            brSlider.setMin(10);
++            brSlider.setMax(100);
++            brSlider.setSliderIncrement(5);
++            brSlider.setUpdatesContinuously(true);
++            brSlider.setShowSliderValue(true);
++            brSlider.setLabelFormater(v -> Math.round(v) + "%");
++            brSlider.setValue(pct);
++            brSlider.setSummary(NumberFormat.getPercentInstance().format(pct / 100f));
++            brSlider.setOnPreferenceChangeListener(this);
++        }
++
++        bindGlobalSwitch(cr, KEY_SWAP_BACK_RECENTS, 0);
++        bindGlobalSwitch(cr, KEY_FP_TAP_HOME, 0);
++        bindGlobalSwitch(cr, KEY_FP_WAKEUP, 1);
++        bindGlobalSwitch(cr, KEY_HOME_WAKEUP, 1);
++        bindGlobalSwitch(cr, KEY_DISABLE_HW_KEYS, 0);
++        bindGlobalSwitch(cr, KEY_POWER_TORCH, 0);
++        bindGlobalSwitch(cr, KEY_VOL_MUSIC, 0);
++
++        bindGlobalSwitch(cr, KEY_BATT_LIGHT_ENABLED, 1);
++        bindGlobalSwitch(cr, KEY_BATT_LIGHT_PULSE, 1);
++        bindGlobalColorList(cr, KEY_BATT_LIGHT_LOW, 0xFFFF0000);
++        bindGlobalColorList(cr, KEY_BATT_LIGHT_MED, 0xFFFFFF00);
++        bindGlobalColorList(cr, KEY_BATT_LIGHT_FULL, 0xFF00FF00);
++
++        TwoStatePreference notifPulse = findPreference(KEY_NOTIF_LIGHT_PULSE);
++        if (notifPulse != null) {
++            notifPulse.setChecked(Settings.System.getInt(
++                    cr, Settings.System.NOTIFICATION_LIGHT_PULSE, 1) != 0);
++            notifPulse.setOnPreferenceChangeListener(this);
++        }
++        bindGlobalColorList(cr, KEY_NOTIF_LIGHT_COLOR, 0);
++    }
++
++    private void bindGlobalSwitch(ContentResolver cr, String key, int defVal) {
++        TwoStatePreference pref = findPreference(key);
++        if (pref != null) {
++            pref.setChecked(Settings.Global.getInt(cr, key, defVal) != 0);
++            pref.setOnPreferenceChangeListener(this);
++        }
++    }
++
++    private void bindGlobalList(ContentResolver cr, String key, String defVal) {
++        ListPreference pref = findPreference(key);
++        if (pref != null) {
++            pref.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
++            int val = Settings.Global.getInt(cr, key, Integer.parseInt(defVal));
++            String strVal = String.valueOf(val);
++            if (pref.findIndexOfValue(strVal) < 0) {
++                strVal = defVal;
++            }
++            pref.setValue(strVal);
++            pref.setOnPreferenceChangeListener(this);
++        }
++    }
++
++    private void bindGlobalColorList(ContentResolver cr, String key, int defVal) {
++        ListPreference pref = findPreference(key);
++        if (pref != null) {
++            pref.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
++            int val = Settings.Global.getInt(cr, key, defVal);
++            String strVal = String.valueOf(val);
++            if (pref.findIndexOfValue(strVal) < 0) {
++                strVal = String.valueOf(defVal);
++            }
++            pref.setValue(strVal);
++            pref.setOnPreferenceChangeListener(this);
++        }
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object newValue) {
++        ContentResolver cr = requireContext().getContentResolver();
++        String key = preference.getKey();
++
++        if (KEY_NOTIF_LIGHT_PULSE.equals(key)) {
++            Settings.System.putInt(cr, Settings.System.NOTIFICATION_LIGHT_PULSE,
++                    (Boolean) newValue ? 1 : 0);
++            return true;
++        }
++        if (KEY_BACKLIGHT_BRIGHTNESS.equals(key)) {
++            int pct = Math.max(10, Math.min(100, (Integer) newValue));
++            int raw = Math.max(25, Math.min(255, Math.round(pct * 255f / 100f)));
++            Settings.Global.putInt(cr, KEY_BACKLIGHT_BRIGHTNESS, raw);
++            preference.setSummary(NumberFormat.getPercentInstance().format(pct / 100f));
++            return true;
++        }
++        if (preference instanceof TwoStatePreference) {
++            Settings.Global.putInt(cr, key, (Boolean) newValue ? 1 : 0);
++            return true;
++        }
++        if (preference instanceof ListPreference) {
++            Settings.Global.putInt(cr, key, Integer.parseInt((String) newValue));
++            return true;
++        }
++        return false;
++    }
++}

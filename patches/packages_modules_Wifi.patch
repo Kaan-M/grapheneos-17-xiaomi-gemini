@@ -1,0 +1,26 @@
+diff --git a/service/java/com/android/server/wifi/nl80211/Nl80211Utils.java b/service/java/com/android/server/wifi/nl80211/Nl80211Utils.java
+index c90f275..3ccc4eb 100644
+--- a/service/java/com/android/server/wifi/nl80211/Nl80211Utils.java
++++ b/service/java/com/android/server/wifi/nl80211/Nl80211Utils.java
+@@ -2633,13 +2633,20 @@ public class Nl80211Utils {
+             request.addAttribute(freqsAttr);
+         }
+ 
+-        request.addAttribute(new StructNlAttr(NL80211_ATTR_SCAN_FLAGS, scanFlags));
++        if (scanFlags != 0) {
++            request.addAttribute(new StructNlAttr(NL80211_ATTR_SCAN_FLAGS, scanFlags));
++        }
+ 
+         Nl80211Response response = mNl80211Proxy.sendMessageAndReceiveResponse(request);
+         if (response == null) {
+             Log.e(TAG, "Failed to send NL80211_CMD_TRIGGER_SCAN");
+             return WifiScanner.REASON_UNSPECIFIED;
+         }
++        if (scanFlags != 0 && response.getErrorCode() == android.system.OsConstants.EOPNOTSUPP) {
++            Log.w(TAG, "NL80211_CMD_TRIGGER_SCAN failed with EOPNOTSUPP for scanFlags="
++                    + scanFlags + ", retrying without scanFlags");
++            return triggerScan(ifIndex, 0, freqs, hiddenNetworkSSIDs, vendorIes);
++        }
+ 
+         return convertStdErrNumToScanStatus(response.getErrorCode());
+     }
