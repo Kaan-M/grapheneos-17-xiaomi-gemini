@@ -83,6 +83,7 @@ Almost all of the heavy lifting behind this port comes from upstream open-source
 
 - **GrapheneOS** — Base operating system, hardening, Recovery, and App Store.
 - **LineageOS & CyanogenMod contributors** — Original `device/xiaomi/gemini`, `device/xiaomi/msm8996-common`, `hardware/xiaomi`, and MSM8996 kernel/bring-up work. All original copyright headers and licenses in those files remain intact.
+- **Xiaomi Mi 5 (`gemini`) / MSM8996 community developers** — Every independent developer and maintainer who has kept this 2016 device alive across a decade of Android versions; this port would not exist without their groundwork.
 - **AOSP & CodeLinaro / CAF** — Android 17 platform and Snapdragon 820 (MSM8996) HAL foundations.
 - **TheMuppets / Xiaomi** — Proprietary vendor blobs required at build time (not redistributed in this repository).
 
