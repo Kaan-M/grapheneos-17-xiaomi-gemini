@@ -79,6 +79,35 @@ Note: Avoid `adb reboot sideload-auto-reboot` on the Mi 5 — the LK bootloader 
    m otapackage
    ```
 
+## What's changed (Patch breakdown & device-tree delta)
+
+If you are porting another legacy MSM8996 / kernel 4.4 device to GrapheneOS 17 — or just want to see what differs from upstream GrapheneOS 17 and LineageOS — here is the exact breakdown of every patch in [`patches/`](patches/):
+
+| Patch | What it fixes / adds |
+| --- | --- |
+| [`build_make.patch`](patches/build_make.patch) | Adds `BOARD_RAMDISK_USE_XZ` and strips unused recovery animation PNGs so native GrapheneOS 17 Recovery fits inside Mi 5's 32 MB recovery partition; bypasses strict VINTF check for legacy HALs. |
+| [`frameworks_av.patch`](patches/frameworks_av.patch) | Maps legacy Xiaomi `com.xiaomi.cameraid.role` (`cameraId`) camera vendor tag for newer clients. |
+| [`frameworks_base.patch`](patches/frameworks_base.patch) | Adds `fs-verity` fallback on kernel 4.4 so GrapheneOS App Store can update system apps (e.g. Vanadium); fixes Android 17's broken binary flashlight QS tile; adds `Mi5HardwareController` (button backlight, Back/Recents swap, FP home/wake, Home click wake, Power-torch, Volume-music); adds hardware charge limit (`battery_charging_enabled`), shield status icon, temporary override, and custom RGB battery/notification LEDs. |
+| [`frameworks_native.patch`](patches/frameworks_native.patch) | Restores `additional_gralloc_10_usage_bits` / `legacy_gralloc`, `LegacyVirtualDisplaySurface`, and `GpuWork` compatibility for Adreno 530 / MSM8996. |
+| [`packages_apps_Settings.patch`](patches/packages_apps_Settings.patch) | Adds native Material 3 **Buttons & LED** (`Mi5HardwareFragment`), enables **Charging optimization** with stop/resume sliders (`SliderPreference`), and fixes the Battery Defender card ("Learn more" opens Charging Optimization instead of crashing; "Charge to 100% once" triggers the override). |
+| [`packages_modules_Bluetooth.patch`](patches/packages_modules_Bluetooth.patch) | Disables `LE_ADV_FILTER` because QCA6174 firmware returns corrupted opcode `0x0157` for `0xfd57`. |
+| [`packages_modules_Connectivity.patch`](patches/packages_modules_Connectivity.patch) | Adds `ro.bpf.kver_override` support and skips unsupported cgroup inet BPF attach / strict map lock failures on kernel 4.4. |
+| [`packages_modules_Wifi.patch`](patches/packages_modules_Wifi.patch) | Retries `NL80211_CMD_TRIGGER_SCAN` without `scanFlags` when the legacy 4.4 Wi-Fi driver returns `EOPNOTSUPP`. |
+| [`system_bpf.patch`](patches/system_bpf.patch) | Honors `ro.bpf.kver_override` in Rust `bpfloader` so boot continues on kernel 4.4. |
+| [`system_core.patch`](patches/system_core.patch) | Restores legacy `cgroups` / `task_profiles` (API 28–30), `vendor_init`, and optional `schedboost` support for kernel 4.4. |
+| [`system_memory_libion.patch`](patches/system_memory_libion.patch) | Restores legacy `ion_legacy.c` / `include_legacy/ion/ion.h` behind Soong `libion:legacy_impl`. |
+| [`system_netd.patch`](patches/system_netd.patch) | Removes `reboot_on_failure` on `netd1shot` so legacy BPF warnings do not trigger a reboot loop. |
+| [`system_sepolicy.patch`](patches/system_sepolicy.patch) | Allows `gpuservice` to access `fs_bpf` files without denials. |
+| [`system_zygote.patch`](patches/system_zygote.patch) | Prevents GrapheneOS's Rust zygote from panicking on kernel 4.4 when dropping newer Linux capabilities unknown to the kernel (`unwrap_or(false)`). |
+
+Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard LineageOS trees:
+
+- GrapheneOS 17 product/board configuration (`gemini.mk`, `BoardConfig.mk`, XZ recovery ramdisk, `ro.bpf.kver_override`).
+- Dedicated SELinux type `sysfs_xiaomi_charge_control` (`sepolicy/vendor/`) + `chown system system` in `init.qcom.rc` so `system_server` can toggle `battery_charging_enabled` under SELinux Enforcing without violating `neverallow` rules on `sysfs_batteryinfo`.
+- Added `WAKE` flag to `key 102 HOME` in `gpio-keys.kl` for physical Home button wakeup.
+- Removed legacy NFC packages/permissions from `msm8996.mk` to eliminate an infinite 16-second `com.android.nfc` ANR/crash loop.
+- 3 GB RAM tuning in `init.qcom.rc`, `fstab.qcom`, and `init.qcom.power.rc`: `lz4` ZRAM (100% RAM, `swappiness=85`), tuned `interactive` governor (`input_boost_ms=80`, `go_hispeed_load=85`), `read_ahead_kb=128`, and `cpuset/system-background` pinned to `0-1`.
+
 ## Repository structure
 
 - `device/xiaomi/gemini/` — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel (derived from LineageOS)
