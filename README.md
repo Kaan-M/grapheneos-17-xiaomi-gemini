@@ -78,6 +78,12 @@ Note: Avoid `adb reboot sideload-auto-reboot` on the Mi 5 — the LK bootloader 
    lunch gemini-cur-userdebug
    m otapackage
    ```
+5. Before running `repo sync` on a patched tree later, revert the patches first so `repo sync` stays clean, then re-apply:
+   ```bash
+   ./apply_patches.sh --revert /path/to/grapheneos-17
+   cd /path/to/grapheneos-17 && repo sync
+   cd - && ./apply_patches.sh /path/to/grapheneos-17
+   ```
 
 ## What's changed (Patch breakdown & device-tree delta)
 

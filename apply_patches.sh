@@ -1,13 +1,65 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+MODE="apply"
+if [ "${1:-}" = "--revert" ]; then
+    MODE="revert"
+    shift
+fi
+
 if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 <path-to-grapheneos-17-source-root>"
+    echo "Usage:"
+    echo "  $0 <path-to-grapheneos-17-source-root>          # clone trees & apply patches"
+    echo "  $0 --revert <path-to-grapheneos-17-source-root> # revert patches before 'repo sync'"
     exit 1
 fi
 
 GOS_ROOT="$(cd "$1" && pwd)"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+REPOS=(
+    "build/make"
+    "frameworks/av"
+    "frameworks/base"
+    "frameworks/native"
+    "packages/apps/Settings"
+    "packages/modules/Bluetooth"
+    "packages/modules/Connectivity"
+    "packages/modules/Wifi"
+    "system/bpf"
+    "system/core"
+    "system/memory/libion"
+    "system/netd"
+    "system/sepolicy"
+    "system/zygote"
+)
+
+if [ "${MODE}" = "revert" ]; then
+    echo "=== Reverting GrapheneOS 17 patches in ${GOS_ROOT} ==="
+    FAILED=()
+    for repo in "${REPOS[@]}"; do
+        patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
+        target_dir="${GOS_ROOT}/${repo}"
+        if [ ! -f "${patch_file}" ] || [ ! -d "${target_dir}" ]; then
+            continue
+        fi
+        if git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+            echo "Reverting ${patch_file##*/} <- ${repo}"
+            git -C "${target_dir}" apply --reverse "${patch_file}"
+        elif git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
+            echo "  ${repo}: already clean, skipping."
+        else
+            echo "  WARNING: ${repo} has modified/partial changes; run 'git -C ${target_dir} status' to inspect."
+            FAILED+=("${repo}")
+        fi
+    done
+    if [ "${#FAILED[@]}" -gt 0 ]; then
+        echo "=== Revert finished with warnings in: ${FAILED[*]} ==="
+        exit 1
+    fi
+    echo "=== All patches reverted cleanly. You can now run 'repo sync'. ==="
+    exit 0
+fi
 
 echo "=== Cloning device and hardware trees into ${GOS_ROOT} ==="
 mkdir -p "${GOS_ROOT}/device/xiaomi" "${GOS_ROOT}/hardware"
@@ -40,24 +92,8 @@ clone_or_update "https://github.com/LineageOS/android_hardware_xiaomi.git" \
 rm -rf "${GOS_ROOT}/hardware/xiaomi/packages/EsimSwitcher" \
        "${GOS_ROOT}/hardware/xiaomi/packages/Euicc"
 
-REPOS=(
-    "build/make"
-    "frameworks/av"
-    "frameworks/base"
-    "frameworks/native"
-    "packages/apps/Settings"
-    "packages/modules/Bluetooth"
-    "packages/modules/Connectivity"
-    "packages/modules/Wifi"
-    "system/bpf"
-    "system/core"
-    "system/memory/libion"
-    "system/netd"
-    "system/sepolicy"
-    "system/zygote"
-)
-
 echo "=== Applying GrapheneOS 17 patches ==="
+FAILED=()
 for repo in "${REPOS[@]}"; do
     patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
     target_dir="${GOS_ROOT}/${repo}"
@@ -67,7 +103,8 @@ for repo in "${REPOS[@]}"; do
     fi
     if [ ! -d "${target_dir}" ]; then
         echo "ERROR: Target directory ${target_dir} does not exist!"
-        exit 1
+        FAILED+=("${repo}")
+        continue
     fi
     echo "Applying ${patch_file##*/} -> ${repo}"
     if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
@@ -79,13 +116,22 @@ for repo in "${REPOS[@]}"; do
         if git -C "${target_dir}" apply --3way "${patch_file}"; then
             echo "  Applied cleanly via 3-way merge."
         else
-            echo "ERROR: Conflict while applying ${patch_file##*/} to ${repo}."
-            echo "       Inspect ${target_dir} with 'git status' and resolve conflicts manually,"
-            echo "       or sync GrapheneOS 17 to the tested base (CP2A.260605.016, manifest f750108)."
-            exit 1
+            echo "  CONFLICT in ${repo}!"
+            FAILED+=("${repo}")
         fi
     fi
 done
+
+if [ "${#FAILED[@]}" -gt 0 ]; then
+    echo ""
+    echo "=== Finished with conflicts in ${#FAILED[@]} repo(s): ==="
+    for r in "${FAILED[@]}"; do
+        echo "  - ${GOS_ROOT}/${r}"
+    done
+    echo "Resolve conflicts with 'git status' / 'git diff' in the listed repo(s),"
+    echo "or sync GrapheneOS 17 to the tested base (CP2A.260605.016, manifest f750108)."
+    exit 1
+fi
 
 echo "=== Done! Place proprietary vendor/xiaomi/{gemini,msm8996-common} blobs and build: ==="
 echo "  cd ${GOS_ROOT}"
