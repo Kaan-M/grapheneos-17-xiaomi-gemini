@@ -33,6 +33,35 @@ index ac186d0a2..7def84872 100644
          int retval = statxForFsverityNative(filePath);
          if (retval < 0) {
              Slog.e(TAG, "Failed to check whether fs-verity is enabled, errno " + -retval + ": "
+diff --git a/packages/SystemUI/res/values-tr/strings_google.xml b/packages/SystemUI/res/values-tr/strings_google.xml
+new file mode 100644
+index 000000000..bf33ab80e
+--- /dev/null
++++ b/packages/SystemUI/res/values-tr/strings_google.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="keyguard_indication_charging_time_charge_limit"><xliff:g id="percentage">%2$s</xliff:g> • Şarj sınırı (<xliff:g id="charging_time_left">%1$s</xliff:g>)</string>
++    <string name="keyguard_indication_charging_time_charge_limit_v1"><xliff:g id="percentage">%2$s</xliff:g> • Sınıra <xliff:g id="charging_time_left">%1$s</xliff:g> kaldı</string>
++    <string name="keyguard_indication_charging_time_reach_charge_limit"><xliff:g id="percentage">%s</xliff:g> • Şarj sınırına ulaşıldı</string>
++</resources>
+diff --git a/packages/SystemUI/res/values/strings_google.xml b/packages/SystemUI/res/values/strings_google.xml
+index ad71966dc..a0f821b57 100644
+--- a/packages/SystemUI/res/values/strings_google.xml
++++ b/packages/SystemUI/res/values/strings_google.xml
+@@ -1,8 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<resources>
+-    <string name="keyguard_indication_charging_time_charge_limit"/>
+-    <string name="keyguard_indication_charging_time_charge_limit_v1"/>
+-    <string name="keyguard_indication_charging_time_reach_charge_limit"/>
++<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
++    <string name="keyguard_indication_charging_time_charge_limit"><xliff:g id="percentage">%2$s</xliff:g> • Charging until <xliff:g id="charging_time_left">%1$s</xliff:g></string>
++    <string name="keyguard_indication_charging_time_charge_limit_v1"><xliff:g id="percentage">%2$s</xliff:g> • Charge limit in <xliff:g id="charging_time_left">%1$s</xliff:g></string>
++    <string name="keyguard_indication_charging_time_reach_charge_limit"><xliff:g id="percentage">%s</xliff:g> • Done charging (limit reached)</string>
+     <string name="battery_management_action"/>
+     <string name="battery_replacement_early_notify_des"/>
+     <string name="battery_replacement_notify_des"/>
 diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
 index 9ad7bc01b..5946aaa25 100644
 --- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/flashlight/domain/interactor/FlashlightTileUserActionInteractor.kt
@@ -49,6 +78,76 @@ index 9ad7bc01b..5946aaa25 100644
                          }
                      } else { // preserve old behavior at the cost of some redundancy
                          if (
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+index 49f076d33..87c623ff3 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/KeyguardIndicationController.java
+@@ -1198,6 +1198,10 @@ public class KeyguardIndicationController {
+                 return;
+             } else if (mPowerPluggedIn || mEnableBatteryDefender) {
+                 newIndication = computePowerIndication();
++                if (TextUtils.isEmpty(newIndication)) {
++                    newIndication = NumberFormat.getPercentInstance()
++                            .format(mBatteryLevel / 100f);
++                }
+             } else {
+                 newIndication = NumberFormat.getPercentInstance()
+                         .format(mBatteryLevel / 100f);
+@@ -1252,8 +1256,9 @@ public class KeyguardIndicationController {
+         Context context = mContext;
+         if (BatteryChargeLimit.isChargeLimitEnabled(context)) {
+             String percentage = NumberFormat.getPercentInstance().format(mBatteryLevel / 100f);
++            int limitLevel = getChargeLimitLevel();
+ 
+-            if (mChargingTimeRemaining > 0 && mBatteryLevel < CHARGE_LEVEL) {
++            if (mChargingTimeRemaining > 0 && mBatteryLevel < limitLevel) {
+                 if (isChargingStringV2Enabled()) {
+                     String remainingTime = PowerUtil.getTargetTimeShortString(
+                             context, mChargingTimeRemaining, System.currentTimeMillis());
+@@ -1266,7 +1271,7 @@ public class KeyguardIndicationController {
+                             remainingTime, percentage);
+                 }
+             }
+-            if (mBatteryLevel >= CHARGE_LEVEL) {
++            if (mBatteryLevel >= limitLevel) {
+                 return context.getString(R.string.keyguard_indication_charging_time_reach_charge_limit,
+                         percentage);
+             }
+@@ -1750,12 +1755,17 @@ public class KeyguardIndicationController {
+         return status.isBatteryDefender();
+     }
+ 
++    private int getChargeLimitLevel() {
++        return android.provider.Settings.Global.getInt(
++                mContext.getContentResolver(), "mi5_charge_stop_level", CHARGE_LEVEL);
++    }
++
+     /** Return true if the device has power plugged in. */
+     protected boolean isPowerPluggedIn(BatteryStatus status, boolean isChargingOrFull) {
+         if (!status.isPluggedIn()) {
+             return false;
+         }
+-        if (status.level >= BatteryChargeLimit.CHARGE_LEVEL && BatteryChargeLimit.isChargeLimitEnabled(mContext)) {
++        if (status.level >= getChargeLimitLevel() && BatteryChargeLimit.isChargeLimitEnabled(mContext)) {
+             return true;
+         }
+         return isChargingOrFull;
+diff --git a/packages/SystemUI/src/com/google/android/systemui/statusbar/policy/BatteryControllerImplGoogle.java b/packages/SystemUI/src/com/google/android/systemui/statusbar/policy/BatteryControllerImplGoogle.java
+index c2aec1cf2..d76cf25ce 100644
+--- a/packages/SystemUI/src/com/google/android/systemui/statusbar/policy/BatteryControllerImplGoogle.java
++++ b/packages/SystemUI/src/com/google/android/systemui/statusbar/policy/BatteryControllerImplGoogle.java
+@@ -37,7 +37,10 @@ public class BatteryControllerImplGoogle extends BatteryControllerImpl {
+ 
+         boolean isChargeLimitEnabled = BatteryChargeLimit.isChargeLimitEnabled(mContext);
+         if (isChargeLimitEnabled) {
+-            return mLevel >= BatteryChargeLimit.CHARGE_LEVEL;
++            int stopLevel = android.provider.Settings.Global.getInt(
++                    mContext.getContentResolver(), "mi5_charge_stop_level",
++                    BatteryChargeLimit.CHARGE_LEVEL);
++            return mLevel >= stopLevel;
+         }
+         return false;
+     }
 diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
 index e0b36ab69..c55f77bca 100644
 --- a/services/core/java/com/android/server/BatteryService.java
@@ -323,86 +422,6 @@ index 83972db25..9f57c65fb 100644
          // base APK is considered to be a split too
          for (AndroidPackageSplit split : pkg.getSplits()) {
              String apkPath = split.getPath();
-diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 5b7fe0876..2996b83c8 100644
---- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
-+++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
-@@ -699,6 +699,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
- 
-     private SingleKeyGestureDetector mSingleKeyGestureDetector;
-     private GestureLauncherService mGestureLauncherService;
-+    private Mi5HardwareController mMi5HardwareController;
-     private ButtonOverridePermissionChecker mButtonOverridePermissionChecker;
- 
-     private boolean mLockNowPending = false;
-@@ -4428,6 +4429,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
-         final int displayId = event.getDisplayId();
-         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
- 
-+        if (mMi5HardwareController != null
-+                && mMi5HardwareController.handleKeyBeforeQueueing(event, interactive, isInjected)) {
-+            return 0;
-+        }
-+
-         if (DEBUG_INPUT) {
-             // If screen is off then we treat the case where the keyguard is open but hidden
-             // the same as if it were open and in front.
-@@ -5373,6 +5379,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
-         setPendingSleepingGroup(displayGroupId);
- 
-         mKeyguardDelegate.onStartedGoingToSleep(pmSleepReason);
-+        if (mMi5HardwareController != null) {
-+            mMi5HardwareController.onScreenSleep();
-+        }
-     }
- 
-     // Called on the PowerManager's Notifier thread.
-@@ -5452,6 +5461,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
-             applyKeyguardOcclusionChange();
-         }
-         mKeyguardDelegate.onStartedWakingUp(pmWakeReason, mPowerButtonLaunchGestureTriggered);
-+        if (mMi5HardwareController != null) {
-+            mMi5HardwareController.onScreenWake();
-+        }
- 
-         mPowerButtonLaunchGestureTriggered = false;
-     }
-@@ -5917,6 +5929,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
- 
-         mAutofillManagerInternal = LocalServices.getService(AutofillManagerInternal.class);
-         mGestureLauncherService = LocalServices.getService(GestureLauncherService.class);
-+        mMi5HardwareController = new Mi5HardwareController(mContext, mHandler);
-     }
- 
-     /** {@inheritDoc} */
-diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
-index 505530cc2..9039b61b5 100644
---- a/services/core/java/com/android/server/power/PowerManagerService.java
-+++ b/services/core/java/com/android/server/power/PowerManagerService.java
-@@ -2339,6 +2339,9 @@ public final class PowerManagerService extends SystemService
-             }
- 
-             mNotifier.onUserActivity(powerGroup.getGroupId(), event, uid);
-+            if (event == PowerManager.USER_ACTIVITY_EVENT_TOUCH) {
-+                com.android.server.policy.Mi5HardwareController.notifyScreenTouch();
-+            }
-             mAttentionDetector.onUserActivity(eventTime, event);
- 
-             if (mScreenTimeoutOverridePolicy != null) {
-diff --git a/services/core/java/com/android/server/security/FileIntegrity.java b/services/core/java/com/android/server/security/FileIntegrity.java
-index b8f187e0e..587a6671c 100644
---- a/services/core/java/com/android/server/security/FileIntegrity.java
-+++ b/services/core/java/com/android/server/security/FileIntegrity.java
-@@ -63,6 +63,9 @@ public final class FileIntegrity {
-     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
-     public static void setUpFsVerity(@NonNull ParcelFileDescriptor parcelFileDescriptor)
-             throws IOException {
-+        if (!VerityUtils.isFsVeritySupported()) {
-+            return;
-+        }
-         VerityUtils.setUpFsverity(parcelFileDescriptor.getFd());
-     }
- }
 diff --git a/services/core/java/com/android/server/policy/Mi5HardwareController.java b/services/core/java/com/android/server/policy/Mi5HardwareController.java
 new file mode 100644
 index 000000000..4c17746fc
@@ -774,3 +793,83 @@ index 000000000..4c17746fc
 +        }
 +    }
 +}
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index 5b7fe0876..2996b83c8 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -699,6 +699,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+     private SingleKeyGestureDetector mSingleKeyGestureDetector;
+     private GestureLauncherService mGestureLauncherService;
++    private Mi5HardwareController mMi5HardwareController;
+     private ButtonOverridePermissionChecker mButtonOverridePermissionChecker;
+ 
+     private boolean mLockNowPending = false;
+@@ -4428,6 +4429,11 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         final int displayId = event.getDisplayId();
+         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
+ 
++        if (mMi5HardwareController != null
++                && mMi5HardwareController.handleKeyBeforeQueueing(event, interactive, isInjected)) {
++            return 0;
++        }
++
+         if (DEBUG_INPUT) {
+             // If screen is off then we treat the case where the keyguard is open but hidden
+             // the same as if it were open and in front.
+@@ -5373,6 +5379,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         setPendingSleepingGroup(displayGroupId);
+ 
+         mKeyguardDelegate.onStartedGoingToSleep(pmSleepReason);
++        if (mMi5HardwareController != null) {
++            mMi5HardwareController.onScreenSleep();
++        }
+     }
+ 
+     // Called on the PowerManager's Notifier thread.
+@@ -5452,6 +5461,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+             applyKeyguardOcclusionChange();
+         }
+         mKeyguardDelegate.onStartedWakingUp(pmWakeReason, mPowerButtonLaunchGestureTriggered);
++        if (mMi5HardwareController != null) {
++            mMi5HardwareController.onScreenWake();
++        }
+ 
+         mPowerButtonLaunchGestureTriggered = false;
+     }
+@@ -5917,6 +5929,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+         mAutofillManagerInternal = LocalServices.getService(AutofillManagerInternal.class);
+         mGestureLauncherService = LocalServices.getService(GestureLauncherService.class);
++        mMi5HardwareController = new Mi5HardwareController(mContext, mHandler);
+     }
+ 
+     /** {@inheritDoc} */
+diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
+index 505530cc2..9039b61b5 100644
+--- a/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -2339,6 +2339,9 @@ public final class PowerManagerService extends SystemService
+             }
+ 
+             mNotifier.onUserActivity(powerGroup.getGroupId(), event, uid);
++            if (event == PowerManager.USER_ACTIVITY_EVENT_TOUCH) {
++                com.android.server.policy.Mi5HardwareController.notifyScreenTouch();
++            }
+             mAttentionDetector.onUserActivity(eventTime, event);
+ 
+             if (mScreenTimeoutOverridePolicy != null) {
+diff --git a/services/core/java/com/android/server/security/FileIntegrity.java b/services/core/java/com/android/server/security/FileIntegrity.java
+index b8f187e0e..587a6671c 100644
+--- a/services/core/java/com/android/server/security/FileIntegrity.java
++++ b/services/core/java/com/android/server/security/FileIntegrity.java
+@@ -63,6 +63,9 @@ public final class FileIntegrity {
+     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
+     public static void setUpFsVerity(@NonNull ParcelFileDescriptor parcelFileDescriptor)
+             throws IOException {
++        if (!VerityUtils.isFsVeritySupported()) {
++            return;
++        }
+         VerityUtils.setUpFsverity(parcelFileDescriptor.getFd());
+     }
+ }
