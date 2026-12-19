@@ -29,6 +29,7 @@ REPOS=(
     "system/bpf"
     "system/core"
     "system/memory/libion"
+    "system/memory/lmkd"
     "system/netd"
     "system/sepolicy"
     "system/zygote"
@@ -66,35 +67,8 @@ if [ "${MODE}" = "revert" ]; then
             fi
         fi
     done
-    for repo in "${OPTIONAL_REPOS[@]}"; do
-    patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
-    target_dir="${GOS_ROOT}/${repo}"
-    if [ ! -f "${patch_file}" ] || [ ! -d "${target_dir}" ]; then
-        continue
-    fi
-    echo "Applying ${patch_file##*/} -> ${repo}"
-    if [ -d "${target_dir}/.git" ]; then
-        if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
-            git -C "${target_dir}" apply "${patch_file}"
-        elif git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
-            echo "  Already applied, skipping."
-        else
-            echo "  CONFLICT in ${repo}!"
-            FAILED+=("${repo}")
-        fi
-    else
-        if patch -d "${target_dir}" -p1 --dry-run -s < "${patch_file}" 2>/dev/null; then
-            patch -d "${target_dir}" -p1 -s < "${patch_file}"
-        elif patch -d "${target_dir}" -p1 -R --dry-run -s < "${patch_file}" 2>/dev/null; then
-            echo "  Already applied, skipping."
-        else
-            echo "  CONFLICT in ${repo}!"
-            FAILED+=("${repo}")
-        fi
-    fi
-done
 
-if [ "${#FAILED[@]}" -gt 0 ]; then
+    if [ "${#FAILED[@]}" -gt 0 ]; then
         echo "=== Revert finished with warnings in: ${FAILED[*]} ==="
         exit 1
     fi

@@ -103,6 +103,7 @@ If you are porting another legacy MSM8996 / kernel 4.4 device to GrapheneOS 17 �
 | [`system_bpf.patch`](patches/system_bpf.patch) | Honors `ro.bpf.kver_override` in Rust `bpfloader` so boot continues on kernel 4.4. |
 | [`system_core.patch`](patches/system_core.patch) | Restores legacy `cgroups` / `task_profiles` (API 28–30), `vendor_init`, and optional `schedboost` support for kernel 4.4. |
 | [`system_memory_libion.patch`](patches/system_memory_libion.patch) | Restores legacy `ion_legacy.c` / `include_legacy/ion/ion.h` behind Soong `libion:legacy_impl`. |
+| [`system_memory_lmkd.patch`](patches/system_memory_lmkd.patch) | Adds Linux 4.4 compatibility for `/proc/zoneinfo` (no `per-node stats`), `/proc/vmstat` (per-zone `pgscan_kswapd_*`, `pgscan_direct_*`, `pgrefill_*`), and `/proc/<pid>/status` (missing `RssAnon:`) + `kill()` fallback so Android 17's PSI `lmkd` actually parses watermarks and reclaims cached background apps on kernel 4.4. |
 | [`system_netd.patch`](patches/system_netd.patch) | Removes `reboot_on_failure` on `netd1shot` so legacy BPF warnings do not trigger a reboot loop. |
 | [`system_sepolicy.patch`](patches/system_sepolicy.patch) | Allows `gpuservice` to access `fs_bpf` files without denials. |
 | [`system_zygote.patch`](patches/system_zygote.patch) | Prevents GrapheneOS's Rust zygote from panicking on kernel 4.4 when dropping newer Linux capabilities unknown to the kernel (`unwrap_or(false)`). |
@@ -123,7 +124,7 @@ Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard 
 
 This repository only contains the GrapheneOS 17 patches, setup script, documentation, and prebuilt releases. The device and hardware trees live in their proper upstream forks with full original git history preserved:
 
-- [`patches/`](patches/) — Unified patches for 15 GrapheneOS 17 repositories
+- [`patches/`](patches/) — Unified patches for 16 GrapheneOS 17 repositories
 - [`apply_patches.sh`](apply_patches.sh) — Clones the device/hardware trees below and applies all patches
 - [`Kaan-M/android_device_xiaomi_gemini`](https://github.com/Kaan-M/android_device_xiaomi_gemini/tree/grapheneos-17) (`grapheneos-17`, forked from LineageOS `lineage-22.2`) — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel
 - [`Kaan-M/android_device_xiaomi_msm8996-common`](https://github.com/Kaan-M/android_device_xiaomi_msm8996-common/tree/grapheneos-17) (`grapheneos-17`, forked from Inkypen79 `lineage-24.0`) — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts

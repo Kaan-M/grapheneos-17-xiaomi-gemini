@@ -1,0 +1,124 @@
+diff --git a/lmkd.cpp b/lmkd.cpp
+index 4bac215..af80d0b 100644
+--- a/lmkd.cpp
++++ b/lmkd.cpp
+@@ -1766,7 +1766,8 @@ static void zoneinfo_parse_protection(char *buf, struct zoneinfo_zone *zone) {
+     zone->max_protection = max;
+ }
+ 
+-static int zoneinfo_parse_zone(char **buf, struct zoneinfo_zone *zone) {
++static int zoneinfo_parse_zone(char **buf, struct zoneinfo_zone *zone,
++                               struct zoneinfo_node *node, bool accum_node_stats) {
+     for (char *line = strtok_r(NULL, "\n", buf); line;
+          line = strtok_r(NULL, "\n", buf)) {
+         char *cp;
+@@ -1809,8 +1810,19 @@ static int zoneinfo_parse_zone(char **buf, struct zoneinfo_zone *zone) {
+         }
+         if (match_res == PARSE_SUCCESS) {
+             zone->fields.arr[field_idx] = val;
++        } else if (accum_node_stats && node) {
++            /* Linux < 4.8 exposes nr_inactive_file / nr_active_file per zone instead of per node */
++            int node_field_idx;
++            enum field_match_result node_match = match_field(
++                cp, ap, zoneinfo_node_field_names, ZI_NODE_FIELD_COUNT, &val, &node_field_idx);
++            if (node_match == PARSE_FAIL) {
++                return false;
++            }
++            if (node_match == PARSE_SUCCESS) {
++                node->fields.arr[node_field_idx] += val;
++            }
+         }
+-        if (field_idx == ZI_ZONE_PRESENT && val == 0) {
++        if (match_res == PARSE_SUCCESS && field_idx == ZI_ZONE_PRESENT && val == 0) {
+             /* zone is not populated, stop parsing it */
+             return true;
+         }
+@@ -1875,16 +1887,23 @@ static int zoneinfo_parse(struct zoneinfo *zi) {
+         return -1;
+     }
+ 
++    bool has_per_node_stats = false;
++
+     for (line = strtok_r(buf, "\n", &save_ptr); line;
+          line = strtok_r(NULL, "\n", &save_ptr)) {
+         int node_id;
+         if (sscanf(line, "Node %d, zone %" STRINGIFY(LINE_MAX) "s", &node_id, zone_name) == 2) {
+             if (!node || node->id != node_id) {
+                 line = strtok_r(NULL, "\n", &save_ptr);
+-                if (strncmp(line, NODE_STATS_MARKER, strlen(NODE_STATS_MARKER)) != 0) {
++                if (!line) {
++                    continue;
++                }
++                bool is_node_stats =
++                    (strncmp(line, NODE_STATS_MARKER, strlen(NODE_STATS_MARKER)) == 0);
++                if (!is_node_stats && strstr(line, "pages free") == NULL) {
+                     /*
+                      * per-node stats are only present in the first non-empty zone of
+-                     * the node.
++                     * the node on Linux >= 4.8; Linux 4.4 starts directly with "pages free".
+                      */
+                     continue;
+                 }
+@@ -1902,7 +1921,8 @@ static int zoneinfo_parse(struct zoneinfo *zi) {
+                 node = &zi->nodes[node_idx];
+                 node->id = node_id;
+                 zone_idx = 0;
+-                if (!zoneinfo_parse_node(&save_ptr, node)) {
++                has_per_node_stats = is_node_stats;
++                if (is_node_stats && !zoneinfo_parse_node(&save_ptr, node)) {
+                     ALOGE("%s parse error", file_data.filename);
+                     return -1;
+                 }
+@@ -1910,7 +1930,8 @@ static int zoneinfo_parse(struct zoneinfo *zi) {
+                 /* new zone is found */
+                 zone_idx++;
+             }
+-            if (!zoneinfo_parse_zone(&save_ptr, &node->zones[zone_idx])) {
++            if (!zoneinfo_parse_zone(&save_ptr, &node->zones[zone_idx], node,
++                                     !has_per_node_stats)) {
+                 ALOGE("%s parse error", file_data.filename);
+                 return -1;
+             }
+@@ -2060,6 +2081,16 @@ static bool vmstat_parse_line(char *line, union vmstat *vs) {
+         &val, &field_idx);
+     if (match_res == PARSE_SUCCESS) {
+         vs->arr[field_idx] = val;
++    } else if (match_res == NO_MATCH) {
++        /* Linux < 4.8 reports reclaim stats per zone (e.g. pgscan_kswapd_dma/normal/movable) */
++        int64_t legacy_val;
++        if (strncmp(cp, "pgscan_kswapd_", 14) == 0 && parse_int64(ap, &legacy_val)) {
++            vs->field.pgscan_kswapd += legacy_val;
++        } else if (strncmp(cp, "pgscan_direct_", 14) == 0 && parse_int64(ap, &legacy_val)) {
++            vs->field.pgscan_direct += legacy_val;
++        } else if (strncmp(cp, "pgrefill_", 9) == 0 && parse_int64(ap, &legacy_val)) {
++            vs->field.pgrefill += legacy_val;
++        }
+     }
+     return (match_res != PARSE_FAIL);
+ }
+@@ -2503,7 +2534,8 @@ static int kill_one_process(struct proc* procp, int min_oom_score, struct kill_i
+         goto out;
+     }
+     if (!parse_status_tag(buf, PROC_STATUS_ANON_RSS_FIELD, &anon_rss_kb)) {
+-        goto out;
++        /* Linux < 4.5 does not expose RssAnon in /proc/<pid>/status */
++        anon_rss_kb = 0;
+     }
+ 
+     if (read_proc_dmabuf_stat("dmabuf_pss", pid, buf, sizeof(buf), &dmabuf_pss_bytes)) {
+diff --git a/reaper.cpp b/reaper.cpp
+index 69b6a5e..328d0d5 100644
+--- a/reaper.cpp
++++ b/reaper.cpp
+@@ -151,7 +151,10 @@ static bool kill_cgroup_or_process(const Reaper::target_proc& target) {
+         // Most, *but not all* processes are in their own cgroups managed by Android, for example
+         // children of adbd. For these processes, the best thing we can do is kill the individual
+         // process since we don't want to kill the entire cgroup.
+-        return pidfd_send_signal(target.pidfd, SIGKILL, NULL, 0) == 0;
++        if (target.pidfd >= 0 && pidfd_send_signal(target.pidfd, SIGKILL, NULL, 0) == 0) {
++            return true;
++        }
++        return ::kill(target.pid, SIGKILL) == 0;
+     }
+ 
+     return true;
