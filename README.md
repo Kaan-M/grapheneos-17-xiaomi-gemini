@@ -41,7 +41,7 @@ Tested on a 3 GB Mi 5 (`gemini`):
   - Uses `/sys/class/power_supply/battery/battery_charging_enabled` with configurable stop (`50%–95%`) and resume (`30%–90%`) sliders
   - Shows the battery shield icon and turns off the charging LED while paused at the limit
   - Battery Defender card's "Learn more" opens Charging Optimization and "Charge to 100% once" temporarily overrides the limit until unplugged
-- 3 GB RAM tuning: `lz4` ZRAM (100% RAM, `swappiness=85`) and conservative CPU/UFS defaults.
+- 3 GB RAM & fluidity tuning: `lz4` ZRAM (100% RAM, `swappiness=85`), PSI LMKD (`kill_heaviest_task`, `bg_apps_limit=16`), 8 MB `madvise` cap, 2-thread / 256 MB `dex2oat` limits to prevent freezes during app installs, triple-buffered SurfaceFlinger with blur disabled, responsive `interactive` + 120 ms input boost, and balanced thermal thresholds.
 
 ## Installing prebuilt releases
 
@@ -116,13 +116,13 @@ Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard 
 - IR Blaster SELinux support (`lirc_device` for `/dev/lirc0` + `hal_ir_default` rw permission).
 - Added `WAKE` flag to `key 102 HOME` in `gpio-keys.kl` for physical Home button wakeup.
 - Removed legacy NFC packages/permissions from `msm8996.mk` to eliminate an infinite 16-second `com.android.nfc` ANR/crash loop.
-- 3 GB RAM tuning in `init.qcom.rc`, `fstab.qcom`, and `init.qcom.power.rc`: `lz4` ZRAM (100% RAM, `swappiness=85`), tuned `interactive` governor (`input_boost_ms=80`, `go_hispeed_load=85`), `read_ahead_kb=128`, `cpuset/system-background` pinned to `0-1`, and removed obsolete/denied vendor props.
+- 3 GB RAM & performance tuning in `BoardConfigCommon.mk`, `product.prop`, `init.qcom.rc`, `fstab.qcom`, `init.qcom.power.rc`, and `thermal-engine-8996.conf`: triple buffering (`NUM_FRAMEBUFFER_SURFACE_BUFFERS=3`), background blur disabled, `lz4` ZRAM (100% RAM, `swappiness=85`), PSI LMKD (`use_psi=true`, `use_minfree_levels=false`, `kill_heaviest_task=true`, `bg_apps_limit=16`), 8 MB `odex`/`vdex` `madvise` cap, `dex2oat` capped to 2 threads / 256 MB heap, responsive `interactive` governor (`go_hispeed_load=75`, `input_boost_ms=120`, `sched_upmigrate=75`), `read_ahead_kb=128`, `cpuset/system-background` pinned to `0-1`, balanced thermal limits (`43/45/48°C` CPU, `45/48/52°C` camera), and removed obsolete/denied vendor props.
 
 ## Repository structure
 
 This repository only contains the GrapheneOS 17 patches, setup script, documentation, and prebuilt releases. The device and hardware trees live in their proper upstream forks with full original git history preserved:
 
-- [`patches/`](patches/) — Unified patches for 14 GrapheneOS 17 repositories
+- [`patches/`](patches/) — Unified patches for 15 GrapheneOS 17 repositories
 - [`apply_patches.sh`](apply_patches.sh) — Clones the device/hardware trees below and applies all patches
 - [`Kaan-M/android_device_xiaomi_gemini`](https://github.com/Kaan-M/android_device_xiaomi_gemini/tree/grapheneos-17) (`grapheneos-17`, forked from LineageOS `lineage-22.2`) — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel
 - [`Kaan-M/android_device_xiaomi_msm8996-common`](https://github.com/Kaan-M/android_device_xiaomi_msm8996-common/tree/grapheneos-17) (`grapheneos-17`, forked from Inkypen79 `lineage-24.0`) — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts
