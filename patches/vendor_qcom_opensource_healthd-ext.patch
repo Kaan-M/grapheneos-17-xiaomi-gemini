@@ -1,0 +1,103 @@
+diff --git a/aidl/main.cpp b/aidl/main.cpp
+--- a/aidl/main.cpp
++++ b/aidl/main.cpp
+@@ -9,9 +9,12 @@
+ #include <android/binder_interface_utils.h>
+ #include <cutils/klog.h>
+ #include <cutils/properties.h>
++#include <fcntl.h>
+ #include <health/utils.h>
+ #include <health-impl/ChargerUtils.h>
+ #include <health-impl/Health.h>
++#include <unistd.h>
++#include <cstdio>
+ 
+ #define ARRAY_SIZE(x)     (sizeof(x) / sizeof((x)[0]))
+ 
+@@ -31,8 +34,72 @@
+         MSM_SERAPHP,
+ };
+ 
++using aidl::android::hardware::health::BatteryStatus;
+ using aidl::android::hardware::health::HalHealthLoop;
+ using aidl::android::hardware::health::Health;
++using aidl::android::hardware::health::HealthInfo;
++
++namespace {
++
++void writeLedBrightness(const char* path, int value) {
++    int fd = open(path, O_WRONLY);
++    if (fd < 0) return;
++    char buf[16];
++    int len = snprintf(buf, sizeof(buf), "%d\n", value);
++    if (len > 0) {
++        (void)write(fd, buf, len);
++    }
++    close(fd);
++}
++
++class QtiHealth : public Health {
++  public:
++    QtiHealth(std::string_view instance_name, std::unique_ptr<struct healthd_config>&& config,
++              bool is_charger_mode)
++        : Health(instance_name, std::move(config)), is_charger_mode_(is_charger_mode) {}
++
++    void OnHealthInfoChanged(const HealthInfo& health_info) override {
++        if (is_charger_mode_) {
++            updateChargerLed(health_info);
++        }
++        Health::OnHealthInfoChanged(health_info);
++    }
++
++  private:
++    void updateChargerLed(const HealthInfo& info) {
++        const bool online = info.chargerAcOnline || info.chargerUsbOnline ||
++                            info.chargerWirelessOnline || info.chargerDockOnline;
++        int state = 0; // 0=off, 1=red, 2=amber, 3=green
++        if (online) {
++            if (info.batteryStatus == BatteryStatus::FULL || info.batteryLevel >= 90) {
++                state = 3;
++            } else if (info.batteryLevel < 15) {
++                state = 1;
++            } else {
++                state = 2;
++            }
++        }
++        if (state == last_led_state_) return;
++        last_led_state_ = state;
++        int r = 0, g = 0, b = 0;
++        if (state == 1) {
++            r = 255;
++        } else if (state == 2) {
++            r = 255;
++            g = 180;
++        } else if (state == 3) {
++            g = 255;
++        }
++        writeLedBrightness("/sys/class/leds/red/brightness", r);
++        writeLedBrightness("/sys/class/leds/green/brightness", g);
++        writeLedBrightness("/sys/class/leds/blue/brightness", b);
++    }
++
++    bool is_charger_mode_ = false;
++    int last_led_state_ = -1;
++};
++
++} // namespace
+ 
+ #if !CHARGER_FORCE_NO_UI
+ using aidl::android::hardware::health::charger::ChargerCallback;
+@@ -131,9 +198,11 @@
+     auto config = std::make_unique<healthd_config>();
+     ::android::hardware::health::InitHealthdConfig(config.get());
+     qti_healthd_board_init(config.get());
+-    auto binder = ndk::SharedRefBase::make<Health>(gInstanceName, std::move(config));
++    const bool is_charger_mode = (argc >= 2 && argv[1] == gChargerArg);
++    auto binder = ndk::SharedRefBase::make<QtiHealth>(
++            gInstanceName, std::move(config), is_charger_mode);
+ 
+-    if (argc >= 2 && argv[1] == gChargerArg) {
++    if (is_charger_mode) {
+ #if !CHARGER_FORCE_NO_UI
+         KLOG_INFO(LOG_TAG, "Starting charger mode with UI.");
+         auto charger_callback = std::make_shared<aidl::android::hardware::health::ChargerCallbackImpl>(binder);

@@ -34,26 +34,67 @@ REPOS=(
     "system/zygote"
 )
 
+OPTIONAL_REPOS=(
+    "vendor/qcom/opensource/healthd-ext"
+)
+
 if [ "${MODE}" = "revert" ]; then
     echo "=== Reverting GrapheneOS 17 patches in ${GOS_ROOT} ==="
     FAILED=()
-    for repo in "${REPOS[@]}"; do
+    for repo in "${REPOS[@]}" "${OPTIONAL_REPOS[@]}"; do
         patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
         target_dir="${GOS_ROOT}/${repo}"
         if [ ! -f "${patch_file}" ] || [ ! -d "${target_dir}" ]; then
             continue
         fi
-        if git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
-            echo "Reverting ${patch_file##*/} <- ${repo}"
-            git -C "${target_dir}" apply --reverse "${patch_file}"
-        elif git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
-            echo "  ${repo}: already clean, skipping."
+        if [ -d "${target_dir}/.git" ]; then
+            if git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+                echo "Reverting ${patch_file##*/} <- ${repo}"
+                git -C "${target_dir}" apply --reverse "${patch_file}"
+            elif git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
+                echo "  ${repo}: already clean, skipping."
+            else
+                echo "  WARNING: ${repo} has modified/partial changes; run 'git -C ${target_dir} status' to inspect."
+                FAILED+=("${repo}")
+            fi
         else
-            echo "  WARNING: ${repo} has modified/partial changes; run 'git -C ${target_dir} status' to inspect."
-            FAILED+=("${repo}")
+            if patch -d "${target_dir}" -p1 -R --dry-run -s < "${patch_file}" 2>/dev/null; then
+                echo "Reverting ${patch_file##*/} <- ${repo}"
+                patch -d "${target_dir}" -p1 -R -s < "${patch_file}"
+            else
+                echo "  ${repo}: already clean or modified, skipping."
+            fi
         fi
     done
-    if [ "${#FAILED[@]}" -gt 0 ]; then
+    for repo in "${OPTIONAL_REPOS[@]}"; do
+    patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
+    target_dir="${GOS_ROOT}/${repo}"
+    if [ ! -f "${patch_file}" ] || [ ! -d "${target_dir}" ]; then
+        continue
+    fi
+    echo "Applying ${patch_file##*/} -> ${repo}"
+    if [ -d "${target_dir}/.git" ]; then
+        if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
+            git -C "${target_dir}" apply "${patch_file}"
+        elif git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+            echo "  Already applied, skipping."
+        else
+            echo "  CONFLICT in ${repo}!"
+            FAILED+=("${repo}")
+        fi
+    else
+        if patch -d "${target_dir}" -p1 --dry-run -s < "${patch_file}" 2>/dev/null; then
+            patch -d "${target_dir}" -p1 -s < "${patch_file}"
+        elif patch -d "${target_dir}" -p1 -R --dry-run -s < "${patch_file}" 2>/dev/null; then
+            echo "  Already applied, skipping."
+        else
+            echo "  CONFLICT in ${repo}!"
+            FAILED+=("${repo}")
+        fi
+    fi
+done
+
+if [ "${#FAILED[@]}" -gt 0 ]; then
         echo "=== Revert finished with warnings in: ${FAILED[*]} ==="
         exit 1
     fi
@@ -115,6 +156,34 @@ for repo in "${REPOS[@]}"; do
         echo "  Direct apply failed (upstream may have moved), trying 3-way merge..."
         if git -C "${target_dir}" apply --3way "${patch_file}"; then
             echo "  Applied cleanly via 3-way merge."
+        else
+            echo "  CONFLICT in ${repo}!"
+            FAILED+=("${repo}")
+        fi
+    fi
+done
+
+for repo in "${OPTIONAL_REPOS[@]}"; do
+    patch_file="${REPO_DIR}/patches/${repo//\//_}.patch"
+    target_dir="${GOS_ROOT}/${repo}"
+    if [ ! -f "${patch_file}" ] || [ ! -d "${target_dir}" ]; then
+        continue
+    fi
+    echo "Applying ${patch_file##*/} -> ${repo}"
+    if [ -d "${target_dir}/.git" ]; then
+        if git -C "${target_dir}" apply --check "${patch_file}" 2>/dev/null; then
+            git -C "${target_dir}" apply "${patch_file}"
+        elif git -C "${target_dir}" apply --reverse --check "${patch_file}" 2>/dev/null; then
+            echo "  Already applied, skipping."
+        else
+            echo "  CONFLICT in ${repo}!"
+            FAILED+=("${repo}")
+        fi
+    else
+        if patch -d "${target_dir}" -p1 --dry-run -s < "${patch_file}" 2>/dev/null; then
+            patch -d "${target_dir}" -p1 -s < "${patch_file}"
+        elif patch -d "${target_dir}" -p1 -R --dry-run -s < "${patch_file}" 2>/dev/null; then
+            echo "  Already applied, skipping."
         else
             echo "  CONFLICT in ${repo}!"
             FAILED+=("${repo}")
