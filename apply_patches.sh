@@ -18,6 +18,7 @@ GOS_ROOT="$(cd "$1" && pwd)"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 REPOS=(
+    "bootable/recovery"
     "build/make"
     "frameworks/av"
     "frameworks/base"

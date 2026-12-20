@@ -1,0 +1,31 @@
+diff --git a/install/install.cpp b/install/install.cpp
+index 721b4ba..1c7d593 100644
+--- a/install/install.cpp
++++ b/install/install.cpp
+@@ -749,18 +749,19 @@ bool SetupPackageMount(const std::string& package_path, bool* should_use_fuse) {
+   *should_use_fuse = true;
+   if (package_path[0] == '@') {
+     auto block_map_path = package_path.substr(1);
+-    if (!CheckPathCanonical(block_map_path)) {
+-      LOG(ERROR) << "Block map path " << package_path << " not canonical, abort installation.";
+-      return false;
+-    }
+-
+     if (ensure_path_mounted(block_map_path) != 0) {
+       LOG(ERROR) << "Failed to mount " << block_map_path;
+       return false;
+     }
++    if (!CheckPathCanonical(block_map_path)) {
++      LOG(ERROR) << "Block map path " << package_path << " not canonical, abort installation.";
++      return false;
++    }
+     auto block_map_data = BlockMapData::ParseBlockMapFile(block_map_path);
+-    if (!CheckPathCanonical(block_map_data.path())) {
+-      LOG(ERROR) << "Block map " << package_path << " contains non-canonical path "
++    std::error_code ec;
++    auto canonical_blk = std::filesystem::canonical(block_map_data.path(), ec);
++    if (ec || !android::base::StartsWith(canonical_blk.string(), "/dev/block/")) {
++      LOG(ERROR) << "Block map " << package_path << " contains invalid block path "
+                  << block_map_data.path() << " abort installation.";
+       return false;
+     }
