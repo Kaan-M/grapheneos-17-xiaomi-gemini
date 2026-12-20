@@ -11,7 +11,6 @@ This repository does not claim original authorship of the base device trees or O
 - **Do not relock the bootloader** (`fastboot flashing lock` / `fastboot oem lock` will brick the device on an unofficial build).
 - Current releases are `userdebug` builds.
 - The prebuilt `4.4.302-cip112-perf` kernel includes **ReSukiSU** (KernelSU fork) built in.
-- NFC is disabled/removed from the build because the legacy NFC stack entered a boot/ANR loop on Android 17.
 
 ## Root / KernelSU (ReSukiSU)
 
@@ -27,7 +26,8 @@ To manage root permissions and modules, install the matching **ReSukiSU** (now m
 Tested on a 3 GB Mi 5 (`gemini`):
 
 - Boots with SELinux Enforcing and native GrapheneOS 17 Recovery (both manual `adb reboot recovery` and hands-free `adb reboot sideload-auto-reboot` work).
-- Wi-Fi, Bluetooth, cellular/RIL, audio, camera, flashlight (includes a fix for Android 17's binary flashlight Quick Settings tile), fingerprint sensor, IR Blaster (`/dev/lirc0`), GPS, sensors, vibration, USB ADB/MTP.
+- Wi-Fi, Bluetooth, cellular/RIL, audio, camera, flashlight (includes a fix for Android 17's binary flashlight Quick Settings tile), fingerprint sensor, IR Blaster (`/dev/lirc0`), NFC (native Android 17 AIDL HAL for NXP PN548 `/dev/pn548` with vendor RF/clock config loading), GPS, sensors, vibration, USB ADB/MTP.
+- Built-in wireless A-only OTA updater (**Settings → System → System update**, `Mi5Updater`), pulling signed `gemini-ota.zip` releases from GitHub Releases with SHA-256 verification, `RecoverySystem.verifyPackage()`, `uncrypt`, and automatic recovery installation.
 - Power-off charging mode with a custom modern 8-frame battery animation, Roboto percentage display, and RGB charging LED indicator (charging limit automatically resets on shutdown so power-off charging works normally, and re-engages on boot).
 - GrapheneOS App Store, including system app updates (such as Vanadium) via a graceful `fs-verity` fallback for kernel 4.4.
 - Custom Mi 5 hardware settings (`Settings → System → Buttons & LED`):
@@ -116,7 +116,8 @@ Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard 
 - Dedicated SELinux type `sysfs_xiaomi_charge_control` (`sepolicy/vendor/`) + `chown system system` in `init.qcom.rc` so `system_server` can toggle `battery_charging_enabled` under SELinux Enforcing without violating `neverallow` rules on `sysfs_batteryinfo`.
 - IR Blaster SELinux support (`lirc_device` for `/dev/lirc0` + `hal_ir_default` rw permission).
 - Added `WAKE` flag to `key 102 HOME` in `gpio-keys.kl` for physical Home button wakeup.
-- Removed legacy NFC packages/permissions from `msm8996.mk` to eliminate an infinite 16-second `com.android.nfc` ANR/crash loop.
+- Native Android 17 AIDL NFC HAL (`nfc/android.hardware.nfc-service.pn548`) for `/dev/pn548` (`Nfc.cpp`, `Nfc.h`, SELinux `hal_nfc_default.te`), replacing the broken legacy NFC stack and loading all vendor NXP config blocks cleanly under SELinux Enforcing.
+- Built-in wireless A-only OTA updater (`updater/Mi5Updater`, `app.seamlessupdate.client`) wired into `Settings → System → System update` (`directBootAware`, `updater_app` SELinux domain + `recovery_service` permission), fetching signed GitHub Releases with SHA-256 + `RecoverySystem.verifyPackage()` + `uncrypt` + automatic recovery install.
 - Extcon-aware USB 1.3 HAL (`usb/android.hardware.usb@1.3-service.msm8996` + `sysfs_extcon` / `hal_usb_default.te`) that monitors real `/sys/class/extcon/extcon0/state` uevents instead of reporting a permanently connected stub port (fixes the persistent "Charging this device via USB" notification when unplugged).
 - 3 GB RAM & performance tuning in `BoardConfigCommon.mk`, `product.prop`, `init.qcom.rc`, `fstab.qcom`, `init.qcom.power.rc`, and `thermal-engine-8996.conf`: triple buffering (`NUM_FRAMEBUFFER_SURFACE_BUFFERS=3`), background blur disabled, `lz4` ZRAM (100% RAM, `swappiness=85`), PSI LMKD (`use_psi=true`, `use_minfree_levels=false`, `kill_heaviest_task=true`, `bg_apps_limit=16`), 8 MB `odex`/`vdex` `madvise` cap, `dex2oat` capped to 2 threads / 256 MB heap + `pm.dexopt.bg-dexopt.concurrency=1` / `install.concurrency=1` / 1-thread background dex2oat pinned to LITTLE cores (`0,1`), responsive `interactive` governor (`go_hispeed_load=75`, `input_boost_ms=120`, `sched_upmigrate=75`), `read_ahead_kb=128`, `cpuset/system-background` pinned to `0-1`, balanced thermal limits (`43/45/48°C` CPU, `45/48/52°C` camera), and removed obsolete/denied vendor props.
 
