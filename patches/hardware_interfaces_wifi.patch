@@ -1,0 +1,55 @@
+diff --git a/wifi/aidl/default/wifi_sta_iface.cpp b/wifi/aidl/default/wifi_sta_iface.cpp
+index 5f7d7ab..ed74d27 100644
+--- a/wifi/aidl/default/wifi_sta_iface.cpp
++++ b/wifi/aidl/default/wifi_sta_iface.cpp
+@@ -430,6 +430,10 @@ std::pair<int32_t, ndk::ScopedAStatus> WifiStaIface::getFeatureSetInternal() {
+                                                                &aidl_feature_set)) {
+         return {0, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
+     }
++    // QCA6174 qcacld-2.0 reports bogus Link Layer Stats (tx_mpdu=0, high mpdu_lost),
++    // causing Android's WifiScoreReport to falsely score Wi-Fi as unusable and disconnect.
++    // Clearing LINK_LAYER_STATS makes ClientModeImpl fall back to real kernel netdev counters.
++    aidl_feature_set &= ~static_cast<uint32_t>(IWifiStaIface::FeatureSetMask::LINK_LAYER_STATS);
+     return {aidl_feature_set, ndk::ScopedAStatus::ok()};
+ }
+ 
+@@ -548,9 +552,8 @@ ndk::ScopedAStatus WifiStaIface::stopBackgroundScanInternal(int32_t cmd_id) {
+     return createWifiStatusFromLegacyError(legacy_status);
+ }
+ 
+-ndk::ScopedAStatus WifiStaIface::enableLinkLayerStatsCollectionInternal(bool debug) {
+-    legacy_hal::wifi_error legacy_status = legacy_hal_.lock()->enableLinkLayerStats(ifname_, debug);
+-    return createWifiStatusFromLegacyError(legacy_status);
++ndk::ScopedAStatus WifiStaIface::enableLinkLayerStatsCollectionInternal(bool /*debug*/) {
++    return createWifiStatus(WifiStatusCode::ERROR_NOT_SUPPORTED);
+ }
+ 
+ ndk::ScopedAStatus WifiStaIface::disableLinkLayerStatsCollectionInternal() {
+@@ -559,26 +562,7 @@ ndk::ScopedAStatus WifiStaIface::disableLinkLayerStatsCollectionInternal() {
+ }
+ 
+ std::pair<StaLinkLayerStats, ndk::ScopedAStatus> WifiStaIface::getLinkLayerStatsInternal() {
+-    legacy_hal::wifi_error legacy_status;
+-    legacy_hal::LinkLayerStats legacy_stats{};
+-    legacy_hal::LinkLayerMlStats legacy_ml_stats{};
+-    legacy_status = legacy_hal_.lock()->getLinkLayerStats(ifname_, legacy_stats, legacy_ml_stats);
+-    if (legacy_status != legacy_hal::WIFI_SUCCESS) {
+-        return {StaLinkLayerStats{}, createWifiStatusFromLegacyError(legacy_status)};
+-    }
+-    StaLinkLayerStats aidl_stats;
+-    if (legacy_stats.valid) {
+-        if (!aidl_struct_util::convertLegacyLinkLayerStatsToAidl(legacy_stats, &aidl_stats)) {
+-            return {StaLinkLayerStats{}, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
+-        }
+-    } else if (legacy_ml_stats.valid) {
+-        if (!aidl_struct_util::convertLegacyLinkLayerMlStatsToAidl(legacy_ml_stats, &aidl_stats)) {
+-            return {StaLinkLayerStats{}, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
+-        }
+-    } else {
+-        return {StaLinkLayerStats{}, createWifiStatus(WifiStatusCode::ERROR_UNKNOWN)};
+-    }
+-    return {aidl_stats, ndk::ScopedAStatus::ok()};
++    return {StaLinkLayerStats{}, createWifiStatus(WifiStatusCode::ERROR_NOT_SUPPORTED)};
+ }
+ 
+ ndk::ScopedAStatus WifiStaIface::startRssiMonitoringInternal(int32_t cmd_id, int32_t max_rssi,

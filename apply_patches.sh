@@ -23,6 +23,7 @@ REPOS=(
     "frameworks/av"
     "frameworks/base"
     "frameworks/native"
+    "hardware/interfaces/wifi"
     "packages/apps/Settings"
     "packages/modules/Bluetooth"
     "packages/modules/Connectivity"
