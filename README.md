@@ -1,4 +1,7 @@
-# Android 17 (GrapheneOS-based) Port for Xiaomi Mi 5 (`gemini`)
+# Android 17 (GrapheneOS-based) Port for Xiaomi Mi 5 (`gemini`) — Work in Progress
+
+> [!IMPORTANT]
+> **Status: Work in Progress (WIP).** Hardware bring-up is complete and functional on physical Mi 5 hardware, but critical security hardening items (private `release-keys` signing, clean kernel rebuild without the legacy `testkey` manager bypass, and `user` build migration) are still pending for **`r14`**. Do not rely on `r13` for high-security use.
 
 Personal, unofficial community port of Android 17 (`CP2A.260605.016`) built from GrapheneOS 17 sources for the Xiaomi Mi 5 (`gemini` / `msm8996`, Linux `4.4.302-cip112-perf`).
 
@@ -7,7 +10,7 @@ This repository does not claim original authorship of the base device trees, ker
 > [!WARNING]
 > **Security & Compatibility Notice — Read Before Installing**
 > - **Not official GrapheneOS:** This is an independent, unofficial port built from GrapheneOS 17 sources and is **not** affiliated with or supported by GrapheneOS or LineageOS. It **cannot** provide official GrapheneOS security guarantees.
-> - **Public AOSP `test-keys` & `userdebug` (up to `r13`):** Current prebuilt releases (`r13`) are **`userdebug`** builds signed with AOSP's publicly known **`test-keys`**. Anyone can sign an OTA update or platform-privileged APK with those keys. Private `release-keys` (which will require a factory reset from `test-keys` builds) and `user` builds are planned for upcoming releases.
+> - **Public AOSP `test-keys` & `userdebug` (up to `r13`):** Current prebuilt releases (`r13`) are **`userdebug`** builds signed with AOSP's publicly known **`test-keys`**. Anyone can sign an OTA update or platform-privileged APK with those keys. In addition, the current prebuilt ReSukiSU kernel (`2cc7071d`) accepts AOSP `testkey`-signed `com.resukisu.resukisu` APKs as root manager. Private `release-keys` (which will require a factory reset from `test-keys` builds), a clean kernel rebuild without the `testkey` manager bypass, and `user` builds are planned for `r14`.
 > - **End-of-life kernel & legacy firmware:** The Mi 5 runs an end-of-life **Linux 4.4** kernel (`4.4.302-cip112-perf`) and **2018-10-01** proprietary vendor security patch level, regardless of the Android platform patch date shown in Settings. The bootloader must stay unlocked (hardware-backed Verified Boot does not apply).
 > - **Partial eBPF network firewalling:** On kernel 4.4, Android 17's 5.10 `BPF_CGROUP_INET_EGRESS` and `BPF_CGROUP_INET_INGRESS` programs drop all traffic with `EPERM`, so attaching those two hooks is skipped and several BPF self-tests/queries are downgraded to warnings. Features that depend on cgroup eBPF — including **VPN lockdown ("Block connections without VPN")**, background data restrictions, and per-app data accounting — may be incomplete or leak traffic.
 > - **`fs-verity` is disabled:** Linux 4.4 does not support `fs-verity`; `isFsVeritySupported()` is patched to return `false` so GrapheneOS App Store can install/update system apps. APK signatures are still checked at install time, but runtime `fs-verity` integrity protection is absent.
