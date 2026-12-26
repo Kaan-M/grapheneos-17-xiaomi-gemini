@@ -27,7 +27,6 @@ REPOS=(
     "packages/apps/Settings"
     "packages/modules/Bluetooth"
     "packages/modules/Connectivity"
-    "packages/modules/NetworkStack"
     "packages/modules/Wifi"
     "system/bpf"
     "system/core"

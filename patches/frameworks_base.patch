@@ -149,10 +149,10 @@ index c2aec1cf2..d76cf25ce 100644
          return false;
      }
 diff --git a/services/core/java/com/android/server/BatteryService.java b/services/core/java/com/android/server/BatteryService.java
-index e0b36ab69..c55f77bca 100644
+index e0b36ab69..c116d5d34 100644
 --- a/services/core/java/com/android/server/BatteryService.java
 +++ b/services/core/java/com/android/server/BatteryService.java
-@@ -33,9 +33,11 @@ import android.app.ActivityManager;
+@@ -33,14 +33,17 @@ import android.app.ActivityManager;
  import android.app.ActivityManagerInternal;
  import android.app.AppOpsManager;
  import android.app.BroadcastOptions;
@@ -164,7 +164,13 @@ index e0b36ab69..c55f77bca 100644
  import android.content.pm.PackageManager;
  import android.content.pm.PackageManagerInternal;
  import android.content.pm.ResolveInfo;
-@@ -516,6 +518,39 @@ public final class BatteryService extends SystemService {
+ import android.database.ContentObserver;
+ import android.hardware.health.BatteryChargingPolicy;
++import android.hardware.health.BatteryChargingState;
+ import android.hardware.health.HealthInfo;
+ import android.hardware.health.V2_1.BatteryCapacityLevel;
+ import android.metrics.LogMaker;
+@@ -516,6 +519,39 @@ public final class BatteryService extends SystemService {
                  resolver.registerContentObserver(Settings.Global.getUriFor(
                          Settings.Global.LOW_POWER_MODE_TRIGGER_LEVEL),
                          false, obs, UserHandle.USER_ALL);
@@ -204,7 +210,7 @@ index e0b36ab69..c55f77bca 100644
                  updateBatteryWarningLevelLocked();
              }
          }
-@@ -794,6 +829,16 @@ public final class BatteryService extends SystemService {
+@@ -794,6 +830,16 @@ public final class BatteryService extends SystemService {
          shutdownIfNoPowerLocked();
          shutdownIfOverTempLocked();
  
@@ -212,16 +218,16 @@ index e0b36ab69..c55f77bca 100644
 +        updateXiaomiChargeLimitLocked();
 +        if (mXiaomiChargeLimitEnabled && mLastXiaomiChargeEnabled == 0 && mPlugType != 0) {
 +            mHealthInfo.chargingPolicy = BatteryChargingPolicy.LONG_LIFE;
-+            mHealthInfo.chargingState = BatteryManager.CHARGING_POLICY_ADAPTIVE_LONGLIFE;
++            mHealthInfo.chargingState = BatteryChargingState.LONG_LIFE;
 +        } else {
 +            mHealthInfo.chargingPolicy = BatteryChargingPolicy.DEFAULT;
-+            mHealthInfo.chargingState = BatteryManager.CHARGING_POLICY_DEFAULT;
++            mHealthInfo.chargingState = BatteryChargingState.NORMAL;
 +        }
 +
          translatedChargingPolicy = translateHalChargingPolicy(mHealthInfo.chargingPolicy);
  
          if (force || translatedChargingPolicy != mLastChargingPolicy) {
-@@ -1722,6 +1767,84 @@ public final class BatteryService extends SystemService {
+@@ -1722,6 +1768,84 @@ public final class BatteryService extends SystemService {
          context.sendBroadcastAsUser(intent, UserHandle.ALL, null, options);
      }
  
@@ -306,7 +312,7 @@ index e0b36ab69..c55f77bca 100644
      private final class Led {
          // must match: config_notificationsBatteryLowBehavior in config.xml
          static final int LOW_BATTERY_BEHAVIOR_DEFAULT = 0;
-@@ -1763,39 +1886,38 @@ public final class BatteryService extends SystemService {
+@@ -1763,39 +1887,38 @@ public final class BatteryService extends SystemService {
              if (mBatteryLight == null) {
                  return;
              }

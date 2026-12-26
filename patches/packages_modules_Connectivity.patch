@@ -37,7 +37,7 @@ index 7ba3247..d4853ba 100644
  
      // 26Q4 bumps the kernel requirement up to 5.15
 diff --git a/bpf/netd/BpfHandler.cpp b/bpf/netd/BpfHandler.cpp
-index b2d906b..4aa7f63 100644
+index b2d906b..21259f9 100644
 --- a/bpf/netd/BpfHandler.cpp
 +++ b/bpf/netd/BpfHandler.cpp
 @@ -92,20 +92,31 @@ static void getsockoptTest() {
@@ -77,19 +77,7 @@ index b2d906b..4aa7f63 100644
  }
  
  static Result<void> initPrograms(const char* cg2_path) {
-@@ -146,8 +157,9 @@ static Result<void> initPrograms(const char* cg2_path) {
-     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_DENYLIST_PROG_PATH));
-     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_EGRESS_PROG_PATH));
-     RETURN_IF_NOT_OK(checkProgramAccessible(XT_BPF_INGRESS_PROG_PATH));
--    RETURN_IF_NOT_OK(attachProgramToCgroup(BPF_EGRESS_PROG_PATH, cg_fd, BPF_CGROUP_INET_EGRESS));
--    RETURN_IF_NOT_OK(attachProgramToCgroup(BPF_INGRESS_PROG_PATH, cg_fd, BPF_CGROUP_INET_INGRESS));
-+    // Skip attaching cgroup egress/ingress BPF programs on legacy 4.4 kernel
-+    // spoofing 5.10 (the 26Q2 5.10 programs drop all traffic with EPERM).
-+    ALOGW("Skipping BPF_CGROUP_INET_EGRESS/INGRESS attach on legacy kernel");
- 
-     // For the devices that support cgroup socket filter, the socket filter
-     // should be loaded successfully by bpfloader. So we attach the filter to
-@@ -209,32 +221,32 @@ static Result<void> initPrograms(const char* cg2_path) {
+@@ -209,32 +220,32 @@ static Result<void> initPrograms(const char* cg2_path) {
  
          // This should trivially pass, since we just attached up above,
          // but BPF_PROG_QUERY is only implemented on 4.19+ kernels.
@@ -136,16 +124,7 @@ index b2d906b..4aa7f63 100644
          }
      }
  
-@@ -362,7 +374,7 @@ Result<void> BpfHandler::init(const char* cg2_path) {
-         }
-     }
- 
--    if (isAtLeast26Q2) {
-+    if (false && isAtLeast26Q2) {
-         // Simple boot time self test that verifies that loopback ip/tcp works
-         // (this triggers at least bpf cgroup inet_create/ingress/egress/inet_release hooks)
- 
-@@ -470,20 +482,20 @@ static void mapLockTest(void) {
+@@ -470,20 +481,20 @@ static void mapLockTest(void) {
      const char * const m1 = BPF_NETD_PATH "map_netd_lock_array_test_map";
      const char * const m2 = BPF_NETD_PATH "map_netd_lock_hash_test_map";
  
