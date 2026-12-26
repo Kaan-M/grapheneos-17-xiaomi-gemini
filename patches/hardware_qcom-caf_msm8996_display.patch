@@ -1,0 +1,18 @@
+diff -ruN '--exclude=.git' ./sdm/libs/hwc2/hwc_session_services.cpp /mnt/75ed53b7-f4bc-47ea-9ba3-194b378a7eef/grapheneos-17/hardware/qcom-caf/msm8996/display/sdm/libs/hwc2/hwc_session_services.cpp
+--- a/sdm/libs/hwc2/hwc_session_services.cpp	2026-09-02 03:49:25.623657348 +0300
++++ b/sdm/libs/hwc2/hwc_session_services.cpp	2026-12-04 12:49:56.175138686 +0300
+@@ -604,8 +604,12 @@
+ }
+ 
+ Return<bool> HWCSession::isBuiltInDisplay(uint32_t disp_id) {
+-  if ((HWC_DISPLAY_PRIMARY == disp_id) || (HWC_DISPLAY_BUILTIN_2 == disp_id) ||
+-      (HWC_DISPLAY_BUILTIN_3 == disp_id) || (HWC_DISPLAY_BUILTIN_4 == disp_id)) {
++  if ((HWC_DISPLAY_PRIMARY == disp_id)
++#ifdef HWC_DISPLAY_BUILTIN_2
++      || (HWC_DISPLAY_BUILTIN_2 == disp_id) ||
++      (HWC_DISPLAY_BUILTIN_3 == disp_id) || (HWC_DISPLAY_BUILTIN_4 == disp_id)
++#endif
++     ) {
+     return true;
+   }
+   else {

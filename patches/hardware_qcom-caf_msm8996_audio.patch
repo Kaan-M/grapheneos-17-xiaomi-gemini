@@ -1,0 +1,127 @@
+diff -ruN '--exclude=.git' ./Android.mk /mnt/75ed53b7-f4bc-47ea-9ba3-194b378a7eef/grapheneos-17/hardware/qcom-caf/msm8996/audio/Android.mk
+--- a/Android.mk	2026-09-02 03:49:19.502537747 +0300
++++ b/Android.mk	2026-12-20 13:11:44.644127219 +0300
+@@ -1,4 +1,4 @@
+-ifeq ($(call my-dir),$(call project-path-for,qcom-audio))
++ifeq ($(TARGET_BOARD_PLATFORM),msm8996)
+ 
+ ifneq ($(filter mpq8092 msm8960 msm8226 msm8x26 msm8610 msm8974 msm8x74 apq8084 msm8916 msm8994 msm8992 msm8909 msm8996 msm8952 msm8937 thorium msm8953 msmgold msm8998 sdm660 sdm845 sdm710 apq8098_latv qcs605 msmnile $(MSMSTEPPE) $(TRINKET) kona,$(TARGET_BOARD_PLATFORM)),)
+ 
+diff -ruN '--exclude=.git' ./hal/Android.mk /mnt/75ed53b7-f4bc-47ea-9ba3-194b378a7eef/grapheneos-17/hardware/qcom-caf/msm8996/audio/hal/Android.mk
+--- a/hal/Android.mk	2026-09-02 03:49:19.523538157 +0300
++++ b/hal/Android.mk	2026-12-20 14:21:36.044237734 +0300
+@@ -85,9 +85,7 @@
+ 
+ LOCAL_SRC_FILES += audio_extn/audio_extn.c \
+                    audio_extn/utils.c
+-LOCAL_C_INCLUDES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/include
+-LOCAL_C_INCLUDES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include
+-LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
++LOCAL_C_INCLUDES += hardware/qcom-caf/common/kernel-headers/include
+ 
+ ifeq ($(strip $(AUDIO_FEATURE_ENABLED_DLKM)),true)
+   LOCAL_HEADER_LIBRARIES += audio_kernel_headers
+@@ -371,10 +369,7 @@
+     LOCAL_SRC_FILES += audio_extn/listen.c
+ endif
+ 
+-ifeq ($(TARGET_COMPILE_WITH_MSM_KERNEL),true)
+-        LOCAL_C_INCLUDES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include
+-        LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
+-endif
++# TARGET_COMPILE_WITH_MSM_KERNEL: using hardware/qcom-caf/common/kernel-headers/include
+ 
+ ifeq ($(strip $(AUDIO_FEATURE_ENABLED_EXT_HDMI)),true)
+     LOCAL_CFLAGS += -DAUDIO_EXTERNAL_HDMI_ENABLED
+@@ -499,6 +494,7 @@
+ LOCAL_MODULE_TAGS := optional
+ 
+ LOCAL_VENDOR_MODULE := true
++LOCAL_MULTILIB := both
+ LOCAL_CFLAGS += -DANDROID_PLATFORM_SDK_VERSION=$(PLATFORM_SDK_VERSION)
+ 
+ include $(BUILD_SHARED_LIBRARY)
+diff -ruN '--exclude=.git' ./hal/audio_hw.h /mnt/75ed53b7-f4bc-47ea-9ba3-194b378a7eef/grapheneos-17/hardware/qcom-caf/msm8996/audio/hal/audio_hw.h
+--- a/hal/audio_hw.h	2026-09-02 03:49:19.527538236 +0300
++++ b/hal/audio_hw.h	2026-12-20 14:21:36.029237445 +0300
+@@ -40,7 +40,9 @@
+ 
+ #include <stdlib.h>
+ #include <cutils/list.h>
++#ifdef EXT_AMPLIFIER_ENABLED
+ #include <hardware/audio_amplifier.h>
++#endif
+ #include <hardware/audio.h>
+ #include <tinyalsa/asoundlib.h>
+ #include <tinycompress/tinycompress.h>
+@@ -547,7 +549,9 @@
+     bool dp_allowed_for_voice;
+     void *ext_hw_plugin;
+     bool use_old_pspd_mix_ctrl;
++#ifdef EXT_AMPLIFIER_ENABLED
+     amplifier_device_t *amp;
++#endif
+ };
+ 
+ int select_devices(struct audio_device *adev,
+diff -ruN '--exclude=.git' ./post_proc/Android.mk /mnt/75ed53b7-f4bc-47ea-9ba3-194b378a7eef/grapheneos-17/hardware/qcom-caf/msm8996/audio/post_proc/Android.mk
+--- a/post_proc/Android.mk	2026-09-02 03:49:19.531874392 +0300
++++ b/post_proc/Android.mk	2026-12-20 13:56:59.803772741 +0300
+@@ -65,12 +65,9 @@
+ LOCAL_MODULE:= libqcompostprocbundle
+ LOCAL_VENDOR_MODULE := true
+ 
+-LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
+-
+ LOCAL_C_INCLUDES := \
+         external/tinyalsa/include \
+-        $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/include \
+-	$(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include \
++        hardware/qcom-caf/common/kernel-headers/include \
+         $(call include-path-for, audio-effects)
+ 
+ ifeq ($(strip $(AUDIO_FEATURE_ENABLED_DLKM)),true)
+@@ -79,10 +76,7 @@
+   LOCAL_ADDITIONAL_DEPENDENCIES += $(BOARD_VENDOR_KERNEL_MODULES)
+ endif
+ 
+-ifeq ($(TARGET_COMPILE_WITH_MSM_KERNEL),true)
+-        LOCAL_C_INCLUDES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include
+-        LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
+-endif
++# TARGET_COMPILE_WITH_MSM_KERNEL: using hardware/qcom-caf/common/kernel-headers/include
+ 
+ include $(BUILD_SHARED_LIBRARY)
+ 
+@@ -123,16 +117,13 @@
+ LOCAL_MODULE:= libvolumelistener
+ LOCAL_VENDOR_MODULE := true
+ 
+-LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
+-
+ LOCAL_C_INCLUDES := \
+-        $(call project-path-for,qcom-audio)/hal \
+-        $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/include \
+-        $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include \
++        hardware/qcom-caf/msm8996/audio/hal \
++        hardware/qcom-caf/common/kernel-headers/include \
+         external/tinyalsa/include \
+         $(call include-path-for, audio-effects) \
+         $(call include-path-for, audio-route) \
+-        $(call project-path-for,qcom-audio)/hal/audio_extn \
++        hardware/qcom-caf/msm8996/audio/hal/audio_extn \
+         external/tinycompress/include
+ 
+ ifeq ($(strip $(AUDIO_FEATURE_ENABLED_DLKM)),true)
+@@ -141,10 +132,7 @@
+   LOCAL_ADDITIONAL_DEPENDENCIES += $(BOARD_VENDOR_KERNEL_MODULES)
+ endif
+ 
+-ifeq ($(TARGET_COMPILE_WITH_MSM_KERNEL),true)
+-        LOCAL_C_INCLUDES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr/techpack/audio/include
+-        LOCAL_ADDITIONAL_DEPENDENCIES += $(TARGET_OUT_INTERMEDIATES)/KERNEL_OBJ/usr
+-endif
++# TARGET_COMPILE_WITH_MSM_KERNEL: using hardware/qcom-caf/common/kernel-headers/include
+ 
+ include $(BUILD_SHARED_LIBRARY)
+ 

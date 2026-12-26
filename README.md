@@ -1,7 +1,7 @@
 # Android 17 (GrapheneOS-based) Port for Xiaomi Mi 5 (`gemini`) — Work in Progress
 
 > [!IMPORTANT]
-> **Status: Work in Progress (WIP).** Hardware bring-up is complete and functional on physical Mi 5 hardware, but critical security hardening items (private `release-keys` signing, clean kernel rebuild without the legacy `testkey` manager bypass, and `user` build migration) are still pending for **`r14`**. Do not rely on `r13` for high-security use.
+> **Status: Work in Progress (WIP).** Hardware bring-up is complete on physical Mi 5 hardware. **`r14`** (currently staged as a Draft release awaiting live verification on physical hardware before replacing `r13`) migrates the port to **`user`** builds signed with private **`release-keys`**, a clean root-free default kernel (`grapheneos-17` branch, zero KernelSU/SUSFS), an optional clean upstream **ReSukiSU** `boot-resukisu.img` without the legacy `testkey` bypass, fail-closed SHA-256 OTA verification with post-install cleanup, and a permanent Linux 4.4 Wi-Fi TCP data-stall fix. Do not rely on this legacy 4.4 port for high-security use.
 
 Personal, unofficial community port of Android 17 (`CP2A.260605.016`) built from GrapheneOS 17 sources for the Xiaomi Mi 5 (`gemini` / `msm8996`, Linux `4.4.302-cip112-perf`).
 
@@ -10,32 +10,34 @@ This repository does not claim original authorship of the base device trees, ker
 > [!WARNING]
 > **Security & Compatibility Notice — Read Before Installing**
 > - **Not official GrapheneOS:** This is an independent, unofficial port built from GrapheneOS 17 sources and is **not** affiliated with or supported by GrapheneOS or LineageOS. It **cannot** provide official GrapheneOS security guarantees.
-> - **Public AOSP `test-keys` & `userdebug` (up to `r13`):** Current prebuilt releases (`r13`) are **`userdebug`** builds signed with AOSP's publicly known **`test-keys`**. Anyone can sign an OTA update or platform-privileged APK with those keys. In addition, the current prebuilt ReSukiSU kernel (`2cc7071d`) accepts AOSP `testkey`-signed `com.resukisu.resukisu` APKs as root manager. Private `release-keys` (which will require a factory reset from `test-keys` builds), a clean kernel rebuild without the `testkey` manager bypass, and `user` builds are planned for `r14`.
+> - **Signing keys & build type:** Releases up to `r13` were **`userdebug`** builds signed with AOSP's publicly known **`test-keys`** (and shipped a MistOS-era ReSukiSU kernel `2cc7071d` with a `testkey` manager bypass). Starting with **`r14`**, builds are **`user`** (`ro.debuggable=0`, `ro.adb.secure=1`) signed with private 4096-bit **`release-keys`** (`CN=Mi5-Unofficial-Android17, O=Kaan-M`) across all platform APKs, APEX containers/payloads, Recovery `otacerts.zip`, and OTA packages. Migrating from `r13` (`test-keys`) to `r14` (`release-keys`) requires flashing `r14`'s `recovery.img` and performing a factory reset once.
 > - **End-of-life kernel & legacy firmware:** The Mi 5 runs an end-of-life **Linux 4.4** kernel (`4.4.302-cip112-perf`) and **2018-10-01** proprietary vendor security patch level, regardless of the Android platform patch date shown in Settings. The bootloader must stay unlocked (hardware-backed Verified Boot does not apply).
-> - **Partial eBPF network firewalling:** On kernel 4.4, Android 17's 5.10 `BPF_CGROUP_INET_EGRESS` and `BPF_CGROUP_INET_INGRESS` programs drop all traffic with `EPERM`, so attaching those two hooks is skipped and several BPF self-tests/queries are downgraded to warnings. Features that depend on cgroup eBPF — including **VPN lockdown ("Block connections without VPN")**, background data restrictions, and per-app data accounting — may be incomplete or leak traffic.
+> - **Partial eBPF network firewalling:** On kernel 4.4, Android 17's 5.10 `BPF_CGROUP_INET_EGRESS` and `BPF_CGROUP_INET_INGRESS` programs drop all traffic with `EPERM`, so attaching those two hooks is skipped and several BPF self-tests/queries are downgraded to warnings. Verified on live hardware:
+>   - **Works:** GrapheneOS's per-app **Network** permission toggle (`AID_INET` / GID `3003` kernel enforcement), cellular `bw_penalty_box` (`xt_bpf`), and `ip rule` UID routing.
+>   - **Broken / Incomplete:** Per-app data usage counters (`mAppUidStatsMap` stays empty / `0 B`), cgroup-based background/standby/Doze firewall chains, and **VPN lockdown ("Block connections without VPN")** ingress/egress packet filtering (traffic leak risk).
 > - **`fs-verity` is disabled:** Linux 4.4 does not support `fs-verity`; `isFsVeritySupported()` is patched to return `false` so GrapheneOS App Store can install/update system apps. APK signatures are still checked at install time, but runtime `fs-verity` integrity protection is absent.
 > - **VINTF checks bypassed:** Build-time VINTF matrix compatibility checks are bypassed (`return True`) to accommodate legacy MSM8996 HALs.
 > - **Bootloader warning:** **Never relock the bootloader** (`fastboot flashing lock` / `fastboot oem lock` will brick the device on an unofficial build).
 > - **Vendor blobs in prebuilt OTAs:** This source repository does not host proprietary vendor blobs, **however** the prebuilt `gemini-ota.zip` files posted under Releases contain compiled proprietary vendor files required for the device to boot.
 
-## Root / KernelSU (ReSukiSU) & GPLv2 Kernel Source
+## Kernel & Optional Root (ReSukiSU) — GPLv2 Source
 
-The included prebuilt kernel (`4.4.302-cip112-perf`) ships with **ReSukiSU** built in:
+Starting with **`r14`**, releases follow a **root-free default + optional root boot image** model, both built from source with `clang-r563880c`:
 
-- Driver version: `35175`
-- Full version: `v4.2.0-rc3-2cc7071d@ReSukiSU` (`aarch64`, built-in mode)
-- **GPLv2 Kernel Source:** [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/resukisu) (`resukisu` branch, commit `e375c3cceff1`, forked from [`Inkypen79/android_kernel_xiaomi_msm8996`](https://github.com/Inkypen79/android_kernel_xiaomi_msm8996); includes `ReSukiSU` submodule at `2cc7071d` and configs `arch/arm64/configs/vendor/xiaomi/mi8996_defconfig` + `gemini.config`)
-
-To manage root permissions and modules, install the matching **ReSukiSU** (now migrated to **BakaSU**) Manager APK (`v4.2.0-rc3` or compatible, `arm64-v8a`) from [Baka-SU/BakaSU Releases](https://github.com/Baka-SU/BakaSU/releases). If you do not need root, you can simply leave the manager app uninstalled — apps do not get root access unless explicitly granted.
+- **Default (`gemini-ota.zip`):** Clean, **unrooted** Linux `4.4.302-cip112-perf` kernel (`CONFIG_KSU` disabled, zero KernelSU/SUSFS code).
+  - GPLv2 Source: [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/grapheneos-17) (`grapheneos-17` branch, based on Inkypen79 `lineage-24.0` + EROFS `generic_readlink` fix + LLD LTO thread cap; configs `arch/arm64/configs/vendor/xiaomi/mi8996_defconfig` + `gemini.config`).
+- **Optional Root (`boot-resukisu.img`):** Separate boot image built with clean upstream **ReSukiSU** (`ReSukiSU/ReSukiSU` submodule at official commit `06390a6a` + SUSFS, `CONFIG_KSU_MULTI_MANAGER_SUPPORT=y`, **no** `testkey` manager bypass).
+  - GPLv2 Source: [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/resukisu) (`resukisu` branch, based on Inkypen79 `resukisu` + EROFS `generic_readlink` fix + LLD LTO thread cap).
+  - To enable root on `r14`, flash `fastboot flash boot boot-resukisu.img` and install the official **ReSukiSU / BakaSU** Manager APK from [Baka-SU/BakaSU Releases](https://github.com/Baka-SU/BakaSU/releases). (After future wireless OTA updates, re-flash the matching release's `boot-resukisu.img` if you want to keep root.)
 
 ## What works
 
 Tested on a 3 GB Mi 5 (`gemini`):
 
 - Boots with SELinux Enforcing and native GrapheneOS 17 Recovery (both manual `adb reboot recovery` and hands-free `adb reboot sideload-auto-reboot` work).
-- Wi-Fi (2.4 GHz & 5 GHz, with QCA6174 Link Layer Stats fix), Wi-Fi Hotspot (QCA6174 V1 dual-mode AP), Bluetooth, cellular/RIL (voice calls with Qualcomm `audio.primary.msm8996` HAL, SMS via GrapheneOS `Messaging`, mobile data on both SIM 1 & SIM 2 via `IRadioConfig@1.0` + `apns-conf.xml`), audio, camera, flashlight (includes a fix for Android 17's binary flashlight Quick Settings tile), fingerprint sensor, IR Blaster (`/dev/lirc0`), NFC (native Android 17 AIDL HAL for NXP PN548 `/dev/pn548` with vendor RF/clock config loading), GPS, sensors, vibration, USB ADB/MTP.
+- Wi-Fi (2.4 GHz & 5 GHz, with QCA6174 Link Layer Stats fix and permanent Linux 4.4 DNS-only `NetworkStack` data-stall fix), Wi-Fi Hotspot (QCA6174 V1 dual-mode AP), Bluetooth, cellular/RIL (voice calls with Qualcomm `audio.primary.msm8996` HAL, SMS via GrapheneOS `Messaging`, mobile data on both SIM 1 & SIM 2 via `IRadioConfig@1.0` + `apns-conf.xml`), audio, camera, flashlight (includes a fix for Android 17's binary flashlight Quick Settings tile), fingerprint sensor, IR Blaster (`/dev/lirc0`), NFC (native Android 17 AIDL HAL for NXP PN548 `/dev/pn548` with vendor RF/clock config loading), GPS, sensors, vibration, USB ADB/MTP.
 - WebView (`TrichromeWebViewDualArch` / `app.vanadium.webview`) included out of the box for Google Sign-In and WebView-based apps.
-- Built-in wireless A-only OTA updater (**Settings → System → System update**, `Mi5Updater`), live-verified end-to-end on physical hardware: pulls signed `gemini-ota.zip` releases from GitHub Releases with SHA-256 verification, `allocateSpaceForUpdate` + `uncrypt`, background `OtaDownloadService` (`ForegroundService` with live progress notification), 24h `JobScheduler` update checks, clean Markdown release notes, and automatic Recovery installation.
+- Built-in wireless A-only OTA updater (**Settings → System → System update**, `Mi5Updater`), live-verified end-to-end on physical hardware: pulls signed `gemini-ota.zip` releases from GitHub Releases with fail-closed SHA-256 verification + `RecoverySystem.verifyPackage`, automatic post-install `/data/ota_package/gemini-ota.zip` cleanup, `allocateSpaceForUpdate` + `uncrypt`, background `OtaDownloadService` (`ForegroundService` with live progress notification), 24h `JobScheduler` update checks, clean Markdown release notes, and automatic Recovery installation.
 - Power-off charging mode with a custom modern 8-frame battery animation, Roboto percentage display, and RGB charging LED indicator (charging limit automatically resets on shutdown so power-off charging works normally, and re-engages on boot).
 - GrapheneOS App Store, including system app updates (such as Vanadium) — note that `fs-verity` is disabled (`isFsVeritySupported()` returns `false`) on Linux 4.4.
 - Custom Mi 5 hardware settings (`Settings → System → Buttons & LED`):
@@ -79,15 +81,18 @@ Note: Once the native GrapheneOS 17 Recovery is installed, hands-free updates fr
    cd grapheneos-17-xiaomi-gemini
    ./apply_patches.sh /path/to/grapheneos-17
    ```
-3. Place proprietary vendor blobs in `vendor/xiaomi/gemini` and `vendor/xiaomi/msm8996-common` (from LineageOS / TheMuppets `gemini` and `msm8996-common` trees).
-4. Build:
+3. Place the required LineageOS QCOM CAF/opensource trees not included in GrapheneOS's default manifest (`hardware/qcom-caf/{common,msm8996/{audio,display,media},thermal-legacy-um,wlan}` and `vendor/qcom/opensource/*`, including `healthd-ext`), then re-run `./apply_patches.sh` so the optional QCOM CAF patches (`audio`, `display`, `healthd-ext`) are applied.
+4. Place proprietary vendor blobs in `vendor/xiaomi/gemini` and `vendor/xiaomi/msm8996-common` (from LineageOS / TheMuppets `gemini` and `msm8996-common` trees).
+5. Build and sign with your own private `release-keys`:
    ```bash
    cd /path/to/grapheneos-17
    source build/envsetup.sh
-   lunch gemini-cur-userdebug
-   m otapackage
+   lunch gemini-cur-user
+   m target-files-package
+   # Then sign APKs/APEXes/otacerts with sign_target_files_apks -o -d <KEY_DIR>
+   # and build the signed OTA with ota_from_target_files -k <KEY_DIR>/releasekey
    ```
-5. Before running `repo sync` on a patched tree later, revert the patches first so `repo sync` stays clean, then re-apply:
+6. Before running `repo sync` on a patched tree later, revert the patches first so `repo sync` stays clean, then re-apply:
    ```bash
    ./apply_patches.sh --revert /path/to/grapheneos-17
    cd /path/to/grapheneos-17 && repo sync
@@ -101,14 +106,17 @@ If you are porting another legacy MSM8996 / kernel 4.4 device to GrapheneOS 17 �
 | Patch | What it fixes / adds |
 | --- | --- |
 | [`bootable_recovery.patch`](patches/bootable_recovery.patch) | Fixes AOSP Android 17 A-only Recovery `@/cache/recovery/block.map` installation by mounting `/cache` before canonicalization and resolving `/dev/block/bootdevice/by-name/userdata` symlinks safely. |
-| [`build_make.patch`](patches/build_make.patch) | Adds `BOARD_RAMDISK_USE_XZ` and strips unused recovery animation PNGs so native GrapheneOS 17 Recovery fits inside Mi 5's 32 MB recovery partition; bypasses build-time VINTF matrix check (`return True`) for legacy MSM8996 HALs. |
+| [`build_make.patch`](patches/build_make.patch) | Adds `BOARD_RAMDISK_USE_XZ` and strips unused recovery animation PNGs to keep native GrapheneOS 17 Recovery compact inside Mi 5's 64 MB recovery partition; bypasses build-time VINTF matrix check (`return True`) for legacy MSM8996 HALs. |
 | [`frameworks_av.patch`](patches/frameworks_av.patch) | Maps legacy Xiaomi `com.xiaomi.cameraid.role` (`cameraId`) camera vendor tag for newer clients. |
 | [`frameworks_base.patch`](patches/frameworks_base.patch) | Disables `fs-verity` (`isFsVeritySupported()` returns `false`) on kernel 4.4 so GrapheneOS App Store can update system apps (e.g. Vanadium); fixes Android 17's broken binary flashlight QS tile; adds `Mi5HardwareController` (button backlight, Back/Recents swap, FP home/wake, Home click wake, Power-torch, Volume-music); adds hardware charge limit (`battery_charging_enabled`) with clean shutdown reset, shield status icon, temporary override, custom RGB battery/notification LEDs, and SystemUI lockscreen/AOD charge-limit strings (EN/TR) + empty-indication guard to prevent Doze crashes. |
 | [`frameworks_native.patch`](patches/frameworks_native.patch) | Restores `additional_gralloc_10_usage_bits` / `legacy_gralloc`, `LegacyVirtualDisplaySurface`, and `GpuWork` compatibility for Adreno 530 / MSM8996. |
 | [`hardware_interfaces_wifi.patch`](patches/hardware_interfaces_wifi.patch) | Disables broken QCA6174 `LINK_LAYER_STATS` in `WifiStaIface` AIDL HAL so Android's `ClientModeImpl` uses real kernel `wlan0` TX/RX counters instead of bogus firmware stats that caused false low-score disconnects. |
+| [`hardware_qcom-caf_msm8996_audio.patch`](patches/hardware_qcom-caf_msm8996_audio.patch) | Optional QCOM CAF patch: builds `audio.primary.msm8996.so` under GrapheneOS 17 without LineageOS `project-path-for` / `KERNEL_OBJ` macros (`hardware/qcom-caf/common/kernel-headers/include`). |
+| [`hardware_qcom-caf_msm8996_display.patch`](patches/hardware_qcom-caf_msm8996_display.patch) | Optional QCOM CAF patch: guards `HWC_DISPLAY_BUILTIN_{2,3,4}` in `hwc_session_services.cpp` for Android 17 headers. |
 | [`packages_apps_Settings.patch`](patches/packages_apps_Settings.patch) | Adds native Material 3 **Buttons & LED** (`Mi5HardwareFragment`), enables **Charging optimization** with stop/resume sliders (`SliderPreference`), and fixes the Battery Defender card ("Learn more" opens Charging Optimization instead of crashing; "Charge to 100% once" triggers the override). |
 | [`packages_modules_Bluetooth.patch`](patches/packages_modules_Bluetooth.patch) | Disables `LE_ADV_FILTER` because QCA6174 firmware returns corrupted opcode `0x0157` for `0xfd57`. |
 | [`packages_modules_Connectivity.patch`](patches/packages_modules_Connectivity.patch) | Adds `ro.bpf.kver_override` support, skips attaching `BPF_CGROUP_INET_EGRESS`/`INGRESS` on kernel 4.4 (prevents `EPERM` traffic drop, with partial firewalling trade-offs noted above), and downgrades unsupported BPF self-tests/queries/map-lock checks from `abort()` to warnings. |
+| [`packages_modules_NetworkStack.patch`](patches/packages_modules_NetworkStack.patch) | Sets `DEFAULT_DATA_STALL_EVALUATION_TYPES = DATA_STALL_EVALUATION_TYPE_DNS` in `DataStallUtils.java` because Linux 4.4 lacks `tcpi_segs_in` in `struct tcp_info`, preventing false Wi-Fi "low quality" TCP data-stall triggers. |
 | [`packages_modules_Wifi.patch`](patches/packages_modules_Wifi.patch) | Retries `NL80211_CMD_TRIGGER_SCAN` without `scanFlags` when the legacy 4.4 Wi-Fi driver returns `EOPNOTSUPP`. |
 | [`system_bpf.patch`](patches/system_bpf.patch) | Honors `ro.bpf.kver_override` in Rust `bpfloader` so boot continues on kernel 4.4. |
 | [`system_core.patch`](patches/system_core.patch) | Restores legacy `cgroups` / `task_profiles` (API 28–30), `vendor_init`, and optional `schedboost` support for kernel 4.4. |
@@ -138,11 +146,11 @@ Key changes inside `device/xiaomi/{gemini,msm8996-common}` compared to standard 
 
 This repository only contains the GrapheneOS 17 patches, setup script, documentation, and prebuilt releases. The device and hardware trees live in their proper upstream forks with full original git history preserved:
 
-- [`patches/`](patches/) — Unified patches for 18 GrapheneOS 17 repositories
+- [`patches/`](patches/) — Unified patches for GrapheneOS 17 and optional QCOM CAF repositories
 - [`apply_patches.sh`](apply_patches.sh) — Clones the device/hardware trees below and applies all patches
-- [`Kaan-M/android_device_xiaomi_gemini`](https://github.com/Kaan-M/android_device_xiaomi_gemini/tree/grapheneos-17) (`grapheneos-17`, forked from LineageOS `lineage-22.2`) — Mi 5 device tree and prebuilt `4.4.302-cip112-perf` kernel
-- [`Kaan-M/android_device_xiaomi_msm8996-common`](https://github.com/Kaan-M/android_device_xiaomi_msm8996-common/tree/grapheneos-17) (`grapheneos-17`, forked from Inkypen79 `lineage-24.0`) — Common MSM8996 tree, SELinux policies, init scripts, and keylayouts
-- [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/resukisu) (`resukisu`, commit `e375c3cceff1`, forked from Inkypen79) — Matching GPLv2 Linux `4.4.302-cip112-perf` kernel source (including ReSukiSU `2cc7071d` and `mi8996_defconfig` / `gemini.config`)
+- [`Kaan-M/android_device_xiaomi_gemini`](https://github.com/Kaan-M/android_device_xiaomi_gemini/tree/grapheneos-17) (`grapheneos-17`, forked from LineageOS `lineage-22.2`) — Mi 5 device tree and clean root-free prebuilt `4.4.302-cip112-perf` kernel
+- [`Kaan-M/android_device_xiaomi_msm8996-common`](https://github.com/Kaan-M/android_device_xiaomi_msm8996-common/tree/grapheneos-17) (`grapheneos-17`, forked from Inkypen79 `lineage-24.0`) — Common MSM8996 tree, SELinux policies, init scripts, `Mi5Updater`, and keylayouts
+- [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/grapheneos-17) (`grapheneos-17` root-free & `resukisu` clean optional ReSukiSU, forked from Inkypen79) — Matching GPLv2 Linux `4.4.302-cip112-perf` kernel source (`mi8996_defconfig` + `gemini.config`)
 - [`LineageOS/android_hardware_xiaomi`](https://github.com/LineageOS/android_hardware_xiaomi/tree/lineage-23.2) (`lineage-23.2`, upstream directly; `EsimSwitcher` & `Euicc` removed by `apply_patches.sh`)
 
 ## Credits & attribution
@@ -159,4 +167,4 @@ Almost all of the heavy lifting behind this port comes from upstream open-source
 
 ## Türkçe özet
 
-Xiaomi Mi 5 (`gemini`) için GrapheneOS 17 kaynakları temel alınarak hazırlanmış kişisel, resmi olmayan Android 17 portu (resmi GrapheneOS değildir ve resmi güvenlik garantilerini sağlamaz). Mevcut `r13` sürümü AOSP `test-keys` imzalı `userdebug` test derlemesidir; EOL Linux 4.4 çekirdeği, 2018 vendor güvenlik yaması, kapalı `fs-verity` ve atlanan cgroup eBPF ağ kancaları nedeniyle üstteki güvenlik uyarılarını okuyarak kullanınız. Kernel GPLv2 kaynak kodu [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/resukisu) reposundadır. Bootloader'ı kesinlikle tekrar kilitlemeyin.
+Xiaomi Mi 5 (`gemini`) için GrapheneOS 17 kaynakları temel alınarak hazırlanmış kişisel, resmi olmayan Android 17 portu (resmi GrapheneOS değildir ve resmi güvenlik garantilerini sağlamaz). `r14` ile birlikte özel `release-keys` imzalı `user` derlemeye, varsayılan root'suz temiz çekirdeğe ve isteğe bağlı temiz upstream ReSukiSU `boot-resukisu.img` modeline geçilmiştir; EOL Linux 4.4 çekirdeği, 2018 vendor güvenlik yaması, kapalı `fs-verity` ve atlanan cgroup eBPF ağ kancaları nedeniyle üstteki güvenlik uyarılarını okuyarak kullanınız. Kernel GPLv2 kaynak kodu [`Kaan-M/android_kernel_xiaomi_msm8996`](https://github.com/Kaan-M/android_kernel_xiaomi_msm8996/tree/grapheneos-17) reposundadır. Bootloader'ı kesinlikle tekrar kilitlemeyin.

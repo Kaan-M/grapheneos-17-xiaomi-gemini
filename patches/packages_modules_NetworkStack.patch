@@ -1,0 +1,16 @@
+diff --git a/src/android/net/util/DataStallUtils.java b/src/android/net/util/DataStallUtils.java
+index c005e7d..7dd8234 100644
+--- a/src/android/net/util/DataStallUtils.java
++++ b/src/android/net/util/DataStallUtils.java
+@@ -80,8 +80,10 @@ public class DataStallUtils {
+      *   {@link #DATA_STALL_EVALUATION_TYPE_TCP} : Use tcp info as a signal.
+      */
+     public static final String CONFIG_DATA_STALL_EVALUATION_TYPE = "data_stall_evaluation_type";
++    // Linux 4.4 lacks tcpi_segs_in in struct tcp_info, causing TcpSocketTracker
++    // to read 0 received segments and falsely report >100% TCP fail rate / data stalls.
+     public static final int DEFAULT_DATA_STALL_EVALUATION_TYPES =
+-            DATA_STALL_EVALUATION_TYPE_DNS | DATA_STALL_EVALUATION_TYPE_TCP;
++            DATA_STALL_EVALUATION_TYPE_DNS;
+     // The default number of DNS events kept of the log kept for dns signal evaluation. Each event
+     // is represented by a {@link com.android.server.connectivity.NetworkMonitor#DnsResult} objects.
+     // It's also the size of array of {@link com.android.server.connectivity.nano.DnsEvent} kept in

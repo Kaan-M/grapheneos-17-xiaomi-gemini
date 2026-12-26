@@ -27,6 +27,7 @@ REPOS=(
     "packages/apps/Settings"
     "packages/modules/Bluetooth"
     "packages/modules/Connectivity"
+    "packages/modules/NetworkStack"
     "packages/modules/Wifi"
     "system/bpf"
     "system/core"
@@ -38,6 +39,8 @@ REPOS=(
 )
 
 OPTIONAL_REPOS=(
+    "hardware/qcom-caf/msm8996/audio"
+    "hardware/qcom-caf/msm8996/display"
     "vendor/qcom/opensource/healthd-ext"
 )
 
@@ -181,5 +184,6 @@ fi
 echo "=== Done! Place proprietary vendor/xiaomi/{gemini,msm8996-common} blobs and build: ==="
 echo "  cd ${GOS_ROOT}"
 echo "  source build/envsetup.sh"
-echo "  lunch gemini-cur-userdebug"
-echo "  m otapackage"
+echo "  lunch gemini-cur-user"
+echo "  m target-files-package"
+echo "  # Then sign with your private release-keys (sign_target_files_apks + ota_from_target_files)"
