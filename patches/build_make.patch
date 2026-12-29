@@ -1,5 +1,5 @@
 diff --git a/core/Makefile b/core/Makefile
-index d87a776..91f0690 100644
+index d87a776..0e2cd2d 100644
 --- a/core/Makefile
 +++ b/core/Makefile
 @@ -1102,6 +1102,10 @@ ifeq ($(BOARD_RAMDISK_USE_LZ4),true)
@@ -25,6 +25,15 @@ index d87a776..91f0690 100644
  	$(BOARD_RECOVERY_IMAGE_PREPARE)
  	$(hide) touch $@
  
+@@ -6168,6 +6177,8 @@ ifneq ($(INSTALLED_INIT_BOOT_IMAGE_TARGET),)
+ endif
+ ifeq ($(BOARD_RAMDISK_USE_LZ4),true)
+ 	echo "lz4_ramdisks=true" >> $@
++else ifeq ($(BOARD_RAMDISK_USE_XZ),true)
++	echo "xz_ramdisks=true" >> $@
+ endif
+ ifneq ($(INSTALLED_VENDOR_BOOTIMAGE_TARGET),)
+ 	echo "vendor_boot=true" >> $@
 diff --git a/tools/releasetools/check_target_files_vintf.py b/tools/releasetools/check_target_files_vintf.py
 index dc123ef..29a589b 100755
 --- a/tools/releasetools/check_target_files_vintf.py
@@ -37,3 +46,78 @@ index dc123ef..29a589b 100755
    """Checks compatibility info of the input target files.
  
    Metadata used for compatibility verification is retrieved from target_zip.
+diff --git a/tools/releasetools/common.py b/tools/releasetools/common.py
+index 24c4db6..3cc8e34 100644
+--- a/tools/releasetools/common.py
++++ b/tools/releasetools/common.py
+@@ -842,11 +842,14 @@ def ExtractFromInputFile(input_file, fn):
+ class RamdiskFormat(object):
+   LZ4 = 1
+   GZ = 2
++  XZ = 3
+ 
+ 
+ def GetRamdiskFormat(info_dict):
+   if info_dict.get('lz4_ramdisks') == 'true':
+     ramdisk_format = RamdiskFormat.LZ4
++  elif info_dict.get('xz_ramdisks') == 'true':
++    ramdisk_format = RamdiskFormat.XZ
+   else:
+     ramdisk_format = RamdiskFormat.GZ
+   return ramdisk_format
+@@ -1720,10 +1723,13 @@ def _MakeRamdisk(sourcedir, fs_config_file=None,
+   if ramdisk_format == RamdiskFormat.LZ4:
+     p2 = Run(["lz4", "-l", "-12", "--favor-decSpeed"], stdin=p1.stdout,
+              stdout=ramdisk_img.file.fileno())
++  elif ramdisk_format == RamdiskFormat.XZ:
++    p2 = Run(["xz", "-6", "--check=crc32"], stdin=p1.stdout,
++             stdout=ramdisk_img.file.fileno())
+   elif ramdisk_format == RamdiskFormat.GZ:
+     p2 = Run(["gzip"], stdin=p1.stdout, stdout=ramdisk_img.file.fileno())
+   else:
+-    raise ValueError("Only support lz4 or gzip ramdisk format.")
++    raise ValueError("Only support lz4, xz or gzip ramdisk format.")
+ 
+   p2.wait()
+   p1.wait()
+@@ -3846,12 +3852,15 @@ def MakeRecoveryPatch(input_dir, output_sink, recovery_img, boot_img,
+   else:
+     include_recovery_dtbo = info_dict.get("include_recovery_dtbo") == "true"
+     include_recovery_acpio = info_dict.get("include_recovery_acpio") == "true"
++    xz_ramdisks = info_dict.get("xz_ramdisks") == "true"
+     path = os.path.join(input_dir, recovery_resource_dat_path)
+-    # Use bsdiff to handle mismatching entries (Bug: 72731506)
+-    if include_recovery_dtbo or include_recovery_acpio:
++    # Use bsdiff to handle mismatching entries (Bug: 72731506) or XZ ramdisks
++    # (imgdiff -b expects a gzip ramdisk stream and fails on XZ).
++    if include_recovery_dtbo or include_recovery_acpio or xz_ramdisks:
+       diff_program = ["bsdiff"]
+       bonus_args = ""
+-      assert not os.path.exists(path)
++      if not xz_ramdisks:
++        assert not os.path.exists(path)
+     else:
+       diff_program = ["imgdiff"]
+       if os.path.exists(path):
+@@ -4167,6 +4176,12 @@ def GetBootImageBuildProp(boot_img, ramdisk_format=RamdiskFormat.LZ4):
+     uncompressed_ramdisk = os.path.join(tmp_dir, 'uncompressed_ramdisk')
+     if ramdisk_format == RamdiskFormat.LZ4:
+       RunAndCheckOutput(['lz4', '-d', ramdisk, uncompressed_ramdisk])
++    elif ramdisk_format == RamdiskFormat.XZ:
++      with open(ramdisk, 'rb') as input_stream:
++        with open(uncompressed_ramdisk, 'wb') as output_stream:
++          p2 = Run(['xz', '-d'], stdin=input_stream.fileno(),
++                   stdout=output_stream.fileno())
++          p2.wait()
+     elif ramdisk_format == RamdiskFormat.GZ:
+       with open(ramdisk, 'rb') as input_stream:
+         with open(uncompressed_ramdisk, 'wb') as output_stream:
+@@ -4174,7 +4189,7 @@ def GetBootImageBuildProp(boot_img, ramdisk_format=RamdiskFormat.LZ4):
+                    stdout=output_stream.fileno())
+           p2.wait()
+     else:
+-      logger.error('Only support lz4 or gzip ramdisk format.')
++      logger.error('Only support lz4, xz or gzip ramdisk format.')
+       return None
+ 
+     abs_uncompressed_ramdisk = os.path.abspath(uncompressed_ramdisk)
