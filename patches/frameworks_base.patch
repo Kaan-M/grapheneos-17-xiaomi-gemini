@@ -28,7 +28,7 @@ index bdcf404b2..0bac40fd2 100644
          return selinuxFlags;
      }
 diff --git a/core/java/com/android/internal/security/VerityUtils.java b/core/java/com/android/internal/security/VerityUtils.java
-index ac186d0a2..7def84872 100644
+index ac186d0a2..37c4123eb 100644
 --- a/core/java/com/android/internal/security/VerityUtils.java
 +++ b/core/java/com/android/internal/security/VerityUtils.java
 @@ -56,7 +56,7 @@ public abstract class VerityUtils {
@@ -36,20 +36,34 @@ index ac186d0a2..7def84872 100644
  
      public static boolean isFsVeritySupported() {
 -        return Build.VERSION.DEVICE_INITIAL_SDK_INT >= Build.VERSION_CODES.R;
-+        return false;
++        return true;
      }
  
      /** Enables fs-verity for the file without signature. */
-@@ -79,6 +79,9 @@ public abstract class VerityUtils {
+diff --git a/core/jni/com_android_internal_security_VerityUtils.cpp b/core/jni/com_android_internal_security_VerityUtils.cpp
+index d7449e049..eb22d44f5 100644
+--- a/core/jni/com_android_internal_security_VerityUtils.cpp
++++ b/core/jni/com_android_internal_security_VerityUtils.cpp
+@@ -76,14 +76,14 @@ int statxForFsverity(JNIEnv *env, jobject /* clazz */, jstring filePath) {
+     // We try statx() first, since it doesn't require opening the file.
  
-     /** Returns whether the file has fs-verity enabled. */
-     public static boolean hasFsverity(@NonNull String filePath) {
-+        if (!isFsVeritySupported()) {
-+            return false;
+     struct statx out = {};
+-    if (statx(AT_FDCWD, path.c_str(), 0 /* flags */, STATX_ALL, &out) != 0) {
++    if (statx(AT_FDCWD, path.c_str(), 0 /* flags */, STATX_ALL, &out) == 0) {
++        if (out.stx_attributes_mask & STATX_ATTR_VERITY) {
++            return (out.stx_attributes & STATX_ATTR_VERITY) != 0;
 +        }
-         int retval = statxForFsverityNative(filePath);
-         if (retval < 0) {
-             Slog.e(TAG, "Failed to check whether fs-verity is enabled, errno " + -retval + ": "
++    } else if (errno != ENOSYS) {
+         return -errno;
+     }
+ 
+-    if (out.stx_attributes_mask & STATX_ATTR_VERITY) {
+-        return (out.stx_attributes & STATX_ATTR_VERITY) != 0;
+-    }
+-
+     // The filesystem doesn't support STATX_ATTR_VERITY.  This normally means that it doesn't
+     // support fs-verity, in which case we should simply return 0.  Unfortunately, virtio-fs is an
+     // exception, since it doesn't support STATX_ATTR_VERITY but does support querying FS_VERITY_FL
 diff --git a/packages/SystemUI/res/values/strings_google.xml b/packages/SystemUI/res/values/strings_google.xml
 index ad71966dc..a0f821b57 100644
 --- a/packages/SystemUI/res/values/strings_google.xml
@@ -397,42 +411,6 @@ index f0768f2ae..f5280a5a1 100644
                          light.onMs, light.offMs);
              }
          }
-diff --git a/services/core/java/com/android/server/pm/PackageInstallerSession.java b/services/core/java/com/android/server/pm/PackageInstallerSession.java
-index 0e7863e86..8f38b635b 100644
---- a/services/core/java/com/android/server/pm/PackageInstallerSession.java
-+++ b/services/core/java/com/android/server/pm/PackageInstallerSession.java
-@@ -1839,9 +1839,14 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
-             long fsVerityEnabledApksSizeBytes = 0;
-             List<File> files = getAddedApksLocked();
-             for (var file : files) {
--                if (new File(file.getPath() + V4Signature.EXT).exists()) {
--                    VerityUtils.setUpFsverity(file.getPath());
--                    fsVerityEnabledApksSizeBytes += file.length();
-+                File v4SigFile = new File(file.getPath() + V4Signature.EXT);
-+                if (v4SigFile.exists()) {
-+                    if (VerityUtils.isFsVeritySupported()) {
-+                        VerityUtils.setUpFsverity(file.getPath());
-+                        fsVerityEnabledApksSizeBytes += file.length();
-+                    } else {
-+                        v4SigFile.delete();
-+                    }
-                 }
-             }
-             if (fsVerityEnabledApksSizeBytes > 0) {
-diff --git a/services/core/java/com/android/server/pm/PackageVerityExt.java b/services/core/java/com/android/server/pm/PackageVerityExt.java
-index 83972db25..9f57c65fb 100644
---- a/services/core/java/com/android/server/pm/PackageVerityExt.java
-+++ b/services/core/java/com/android/server/pm/PackageVerityExt.java
-@@ -158,6 +158,9 @@ public class PackageVerityExt {
-     }
- 
-     public static void checkFsVerity(AndroidPackage pkg) throws PackageManagerException {
-+        if (!VerityUtils.isFsVeritySupported()) {
-+            return;
-+        }
-         // base APK is considered to be a split too
-         for (AndroidPackageSplit split : pkg.getSplits()) {
-             String apkPath = split.getPath();
 diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
 index 5b7fe0876..2996b83c8 100644
 --- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
@@ -499,17 +477,3 @@ index 505530cc2..9039b61b5 100644
              mAttentionDetector.onUserActivity(eventTime, event);
  
              if (mScreenTimeoutOverridePolicy != null) {
-diff --git a/services/core/java/com/android/server/security/FileIntegrity.java b/services/core/java/com/android/server/security/FileIntegrity.java
-index b8f187e0e..587a6671c 100644
---- a/services/core/java/com/android/server/security/FileIntegrity.java
-+++ b/services/core/java/com/android/server/security/FileIntegrity.java
-@@ -63,6 +63,9 @@ public final class FileIntegrity {
-     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
-     public static void setUpFsVerity(@NonNull ParcelFileDescriptor parcelFileDescriptor)
-             throws IOException {
-+        if (!VerityUtils.isFsVeritySupported()) {
-+            return;
-+        }
-         VerityUtils.setUpFsverity(parcelFileDescriptor.getFd());
-     }
- }
